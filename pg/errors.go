@@ -9,7 +9,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 
-	"gokoda.dev/core/errs"
+	"github.com/gokoda/core/errs"
 )
 
 // Error translates a driver error into an errs kind, keeping the original

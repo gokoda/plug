@@ -28,12 +28,12 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"gokoda.dev/core/errs"
-	"gokoda.dev/core/log"
-	"gokoda.dev/core/retry"
+	"github.com/gokoda/core/errs"
+	"github.com/gokoda/core/log"
+	"github.com/gokoda/core/retry"
 )
 
-// Config holds the connection settings. Load it with gokoda.dev/core/config;
+// Config holds the connection settings. Load it with github.com/gokoda/core/config;
 // zero fields get the defaults shown in the tags, so a hand-built Config
 // works too.
 type Config struct {

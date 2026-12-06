@@ -15,7 +15,7 @@ import (
 	"github.com/testcontainers/testcontainers-go"
 	"github.com/testcontainers/testcontainers-go/wait"
 
-	"gokoda.dev/core/errs"
+	"github.com/gokoda/core/errs"
 )
 
 //go:embed testdata/migrations/*.sql

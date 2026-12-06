@@ -6,9 +6,9 @@ import (
 	"fmt"
 	"os"
 
-	"gokoda.dev/core/app"
-	"gokoda.dev/core/config"
-	"gokoda.dev/plug/pg"
+	"github.com/gokoda/core/app"
+	"github.com/gokoda/core/config"
+	"github.com/gokoda/plug/pg"
 )
 
 //go:embed testdata/migrations/*.sql

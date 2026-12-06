@@ -2,10 +2,10 @@
 
 **Gokoda** = **Go** + **okada**, the motorbike taxi that gets you anywhere in Salone (Sierra Leone): quick, light, and through any traffic.
 
-`gokoda.dev/plug/pg` connects a service to Postgres: a pgx pool that plugs into `app.App`, transactions carried in the context, goose migrations from an `embed.FS`, advisory locks, and driver errors mapped to `errs` kinds.
+`github.com/gokoda/plug/pg` connects a service to Postgres: a pgx pool that plugs into `app.App`, transactions carried in the context, goose migrations from an `embed.FS`, advisory locks, and driver errors mapped to `errs` kinds.
 
 ```sh
-go get gokoda.dev/plug/pg
+go get github.com/gokoda/plug/pg
 ```
 
 ## Quick start
@@ -50,7 +50,7 @@ err = db.Tx(ctx, func(ctx context.Context) error { // every db call with this ct
 
 ## Tips
 
-- Use `text COLLATE "C"` for ID columns so they sort by byte order, matching `gokoda.dev/ids`.
+- Use `text COLLATE "C"` for ID columns so they sort by byte order, matching `github.com/gokoda/ids`.
 - `db.TryLock(ctx, "job")` takes a session advisory lock for single-replica work; `db.TxLock(ctx, key)` serialises work on one entity inside a transaction.
 - `pg.WithPoolConfig` gives you the pgx pool config to register types or add a tracer; `db.Pool()` is the raw pool.
 

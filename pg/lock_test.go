@@ -4,7 +4,7 @@ import (
 	"context"
 	"testing"
 
-	"gokoda.dev/core/errs"
+	"github.com/gokoda/core/errs"
 )
 
 func TestTryLockUnavailable(t *testing.T) {

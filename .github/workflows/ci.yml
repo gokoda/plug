@@ -5,7 +5,7 @@ on:
     branches: [main]
   pull_request:
 
-# Until gokoda.dev serves module paths, each job checks out gokoda/core next
+# Until gokoda/core is published with its new module path, each job checks out gokoda/core next
 # to this repo and builds through a go.work that points at it.
 jobs:
   test:
@@ -28,7 +28,7 @@ jobs:
       - name: Workspace
         run: |
           go work init ./core ./plug/${{ matrix.module }}
-          go work edit -replace=gokoda.dev/core@v0.0.0=./core
+          go work edit -replace=github.com/gokoda/core@v0.0.0=./core
       - name: Check formatting
         working-directory: plug/${{ matrix.module }}
         run: test -z "$(gofmt -l .)"
@@ -59,7 +59,7 @@ jobs:
       - name: Workspace
         run: |
           go work init ./core ./plug/${{ matrix.module }}
-          go work edit -replace=gokoda.dev/core@v0.0.0=./core
+          go work edit -replace=github.com/gokoda/core@v0.0.0=./core
       - name: Integration tests
         working-directory: plug/${{ matrix.module }}
         run: go test -race -tags integration ./...

@@ -6,7 +6,7 @@ import (
 	"sync"
 	"time"
 
-	"gokoda.dev/core/errs"
+	"github.com/gokoda/core/errs"
 )
 
 // lockID hashes a string key to the int64 that Postgres advisory locks use.

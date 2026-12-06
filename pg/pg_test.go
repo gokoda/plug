@@ -10,9 +10,9 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"gokoda.dev/core/app"
-	"gokoda.dev/core/errs"
-	"gokoda.dev/core/health"
+	"github.com/gokoda/core/app"
+	"github.com/gokoda/core/errs"
+	"github.com/gokoda/core/health"
 )
 
 var (
