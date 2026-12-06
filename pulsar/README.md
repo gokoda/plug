@@ -43,6 +43,18 @@ The dead-letter topic defaults to `<topic>-<subscription>-DLQ`.
 
 `pulsar.JSON[T]()` (default), `pulsar.Proto[*pb.Msg]()`, `pulsar.Raw()`, `pulsar.String()`, or any `Codec[T]`: pass `WithCodec` to producers and `WithConsumerCodec` to consumers.
 
+## Schema registry
+
+`pulsar.JSONSchema[T]()` and `pulsar.ProtoSchema[*pb.Msg]()` encode like `JSON` and `Proto` and also register the schema with the broker (an Avro definition derived from `T`'s JSON fields, or the protobuf descriptor). The broker stores it per topic and rejects producers and consumers with an incompatible schema, according to the namespace's compatibility strategy.
+
+```go
+payslips := pulsar.NewProducer(client, "payslips", pulsar.WithCodec(pulsar.JSONSchema[Payslip]()))
+```
+
+## Tracing
+
+Sends get a producer span and carry the trace context in message properties; handlers run in a consumer span that continues it. Messages relayed from the porm outbox keep the trace of the request that recorded them. Spans are no-ops until `github.com/gokoda/plug/telemetry` installs a provider.
+
 ## Events
 
 `NewPublisher` sends `core/event` messages (ID and name as the `event-id` / `event-name` properties, key as the Pulsar key), so the porm outbox relay publishes through Pulsar. `NewEventConsumer(client, cfg, mux)` dispatches them to a `core/event.Mux`.

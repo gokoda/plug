@@ -7,13 +7,14 @@
 | Module | Package | What it gives you |
 | --- | --- | --- |
 | `github.com/gokoda/plug/pg` | `pg` | Postgres pool, transactions in the context, migrations, advisory locks, errors mapped to `errs` kinds |
+| `github.com/gokoda/plug/telemetry` | `telemetry` | OpenTelemetry setup: OTLP export of traces and metrics, W3C propagation, trace IDs in logs |
 | `github.com/gokoda/plug/http-server` | `httpserver` | HTTP API on `net/http`: error-returning handlers, JSON errors, request IDs, access log, `/healthz` and `/readyz` |
 | `github.com/gokoda/plug/pulsar` | `pulsar` | Typed producers and consumers, codecs, dead-lettering, a `core/event.Publisher`, and the `membus` in-memory fake |
 | `github.com/gokoda/plug/grpc-server` | `grpcserver` | gRPC services with request IDs, logging, recovery, errs → status codes with ErrorInfo, an auth hook and the health service |
 | `github.com/gokoda/plug/grpc-client` | `grpcclient` | gRPC connections with request ID/caller propagation, default deadlines, retries of `UNAVAILABLE` and status → `errs` mapping |
 | `github.com/gokoda/plug/http-client` | `httpclient` | Typed JSON calls, retries for safe requests, request ID propagation, error responses back to `errs` kinds |
 
-Every adapter loads its `Config` with `github.com/gokoda/core/config`, plugs into `app.App` as a component, and maps driver errors to `github.com/gokoda/core/errs` kinds.
+Every adapter is instrumented with the OpenTelemetry API (spans and metrics are no-ops until `telemetry.Setup` installs providers), loads its `Config` with `github.com/gokoda/core/config`, plugs into `app.App` as a component, and maps driver errors to `github.com/gokoda/core/errs` kinds.
 
 ## License
 
