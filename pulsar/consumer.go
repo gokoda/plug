@@ -259,7 +259,12 @@ func (cs *Consumer[T]) handle(ctx context.Context, m ap.Message) {
 	props := m.Properties()
 	ctx = log.WithContext(meta.WithRequestID(ctx, props[PropRequestID]), cs.log)
 	ctx = log.With(ctx, "message_id", m.ID().String(), "topic", baseTopic(m.Topic()))
+	ctx, span := startProcess(ctx, m, cs.cfg.Subscription)
+	defer span.End()
 	err := cs.call(ctx, m)
+	if err != nil {
+		failSpan(span, err)
+	}
 	switch {
 	case err == nil:
 		if err := cs.consumer.Ack(m); err != nil {

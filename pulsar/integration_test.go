@@ -15,6 +15,12 @@ import (
 
 	"github.com/testcontainers/testcontainers-go"
 	"github.com/testcontainers/testcontainers-go/wait"
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/propagation"
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+	"go.opentelemetry.io/otel/sdk/trace/tracetest"
+	"go.opentelemetry.io/otel/trace"
+	"go.opentelemetry.io/otel/trace/noop"
 
 	"github.com/gokoda/core/errs"
 	"github.com/gokoda/core/event"
@@ -360,4 +366,37 @@ func TestIntegrationTopicsPattern(t *testing.T) {
 	_ = a.Send(context.Background(), "k", "from-a")
 	_ = b.Send(context.Background(), "k", "from-b")
 	waitFor(t, "both topics", func() bool { return len(got.all()) == 2 })
+}
+
+func TestIntegrationTracePropagation(t *testing.T) {
+	spans := tracetest.NewSpanRecorder()
+	tp := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(spans))
+	otel.SetTracerProvider(tp)
+	otel.SetTextMapPropagator(propagation.TraceContext{})
+	defer otel.SetTracerProvider(noop.NewTracerProvider())
+
+	c := client(t)
+	tp2 := topic("traced")
+	var handled collector[trace.SpanContext]
+	cons := NewConsumer(c, ConsumerConfig{Topic: tp2, Subscription: "s"}, func(ctx context.Context, _ Message[string]) error {
+		handled.add(trace.SpanContextFromContext(ctx))
+		return nil
+	}, WithConsumerCodec(String()))
+	prod := NewProducer(c, tp2, WithCodec(String()))
+	run(t, cons, prod)
+
+	ctx, parent := tp.Tracer("t").Start(context.Background(), "request")
+	_ = prod.Send(ctx, "k", "x")
+	parent.End()
+	waitFor(t, "traced delivery", func() bool { return len(handled.all()) == 1 })
+	if handled.all()[0].TraceID() != parent.SpanContext().TraceID() {
+		t.Error("the consumer should continue the producer's trace")
+	}
+	kinds := map[trace.SpanKind]bool{}
+	for _, s := range spans.Ended() {
+		kinds[s.SpanKind()] = true
+	}
+	if !kinds[trace.SpanKindProducer] {
+		t.Error("no producer span")
+	}
 }

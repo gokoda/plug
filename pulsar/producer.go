@@ -110,14 +110,19 @@ func send(ctx context.Context, get func() (ap.Producer, error), topic, key strin
 	if at.IsZero() {
 		at = time.Now()
 	}
+	ctx, span := startSend(ctx, topic)
+	defer span.End()
+	props = outProperties(ctx, props)
+	injectTrace(ctx, props)
 	_, err = prod.Send(ctx, &ap.ProducerMessage{
 		Payload:    data,
 		Key:        key,
-		Properties: outProperties(ctx, props),
+		Properties: props,
 		EventTime:  at,
 		DeliverAt:  deliverAt,
 	})
 	if err != nil {
+		failSpan(span, err)
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}

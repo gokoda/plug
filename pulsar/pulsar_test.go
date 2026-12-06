@@ -185,3 +185,11 @@ func TestDefaults(t *testing.T) {
 		t.Error("names")
 	}
 }
+
+func TestInjectTraceKeepsExisting(t *testing.T) {
+	props := map[string]string{"traceparent": "00-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-bbbbbbbbbbbbbbbb-01"}
+	injectTrace(context.Background(), props)
+	if props["traceparent"] != "00-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-bbbbbbbbbbbbbbbb-01" {
+		t.Error("an existing trace must be kept")
+	}
+}
