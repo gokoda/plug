@@ -1,0 +1,225 @@
+// Package httpserver runs an HTTP API on the standard library's ServeMux as
+// an app.Component: graceful shutdown, request IDs, an access log, panic
+// recovery, /healthz and /readyz, and errs errors written as JSON.
+//
+//	srv := httpserver.New(cfg.HTTP, httpserver.WithHealth(a.Health()))
+//	srv.HandleFunc("GET /payruns/{id}", func(w http.ResponseWriter, r *http.Request) error {
+//		p, err := payruns.Find(r.Context(), r.PathValue("id"))
+//		if err != nil {
+//			return err // errs.KindNotFound → 404 with a JSON body
+//		}
+//		return httpserver.JSON(w, http.StatusOK, p)
+//	})
+//	a.Add(srv)
+//
+// Handlers may return an error instead of writing one: its errs kind picks
+// the status, and the body is {"error": {"code", "message", "details",
+// "request_id"}}. Errors without a kind are logged and shown as "internal
+// error". There is no response envelope: write what you mean with JSON.
+//
+// Trade-off: the standard ServeMux keeps dependencies at zero and its
+// patterns ("POST /payruns/{id}/approve") cover APIs well; for anything
+// fancier, pass any http.Handler to Handle.
+package httpserver
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net"
+	"net/http"
+	"time"
+
+	"github.com/gokoda/core/app"
+	"github.com/gokoda/core/health"
+	"github.com/gokoda/core/log"
+)
+
+// Config holds the server settings. Load it with github.com/gokoda/core/config;
+// zero fields get the defaults shown in the tags.
+type Config struct {
+	Addr              string        `env:"ADDR" default:":8080"`
+	ReadHeaderTimeout time.Duration `env:"READ_HEADER_TIMEOUT" default:"10s"`
+	ReadTimeout       time.Duration `env:"READ_TIMEOUT" default:"30s"`
+	WriteTimeout      time.Duration `env:"WRITE_TIMEOUT" default:"30s"`
+	IdleTimeout       time.Duration `env:"IDLE_TIMEOUT" default:"2m"`
+	MaxBodyBytes      int64         `env:"MAX_BODY_BYTES" default:"1048576"` // request bodies above this are rejected
+	TLSCertFile       string        `env:"TLS_CERT_FILE"`                    // serve TLS when both files are set
+	TLSKeyFile        string        `env:"TLS_KEY_FILE"`
+}
+
+func (c Config) withDefaults() Config {
+	if c.Addr == "" {
+		c.Addr = ":8080"
+	}
+	if c.ReadHeaderTimeout <= 0 {
+		c.ReadHeaderTimeout = 10 * time.Second
+	}
+	if c.ReadTimeout <= 0 {
+		c.ReadTimeout = 30 * time.Second
+	}
+	if c.WriteTimeout <= 0 {
+		c.WriteTimeout = 30 * time.Second
+	}
+	if c.IdleTimeout <= 0 {
+		c.IdleTimeout = 2 * time.Minute
+	}
+	if c.MaxBodyBytes <= 0 {
+		c.MaxBodyBytes = 1 << 20
+	}
+	return c
+}
+
+// Option configures a Server.
+type Option func(*Server)
+
+// WithLogger sets the logger (default: the app's logger from the start
+// context, or slog.Default before Start).
+func WithLogger(l *slog.Logger) Option { return func(s *Server) { s.log = l } }
+
+// WithName sets the component name (default "http").
+func WithName(name string) Option { return func(s *Server) { s.name = name } }
+
+// WithHealth serves the registry's report at /readyz. Pass app.Health() so
+// readiness follows the app and its components. Without it, /readyz
+// reports ready while the server runs.
+func WithHealth(r *health.Registry) Option { return func(s *Server) { s.health = r } }
+
+// WithMiddleware wraps every route, after the built-in request ID, access
+// log and recovery middleware. The first one given runs first.
+func WithMiddleware(mw ...func(http.Handler) http.Handler) Option {
+	return func(s *Server) { s.middleware = append(s.middleware, mw...) }
+}
+
+// Server is an HTTP server. Register routes before Start.
+type Server struct {
+	cfg        Config
+	name       string
+	log        *slog.Logger
+	health     *health.Registry
+	middleware []func(http.Handler) http.Handler
+	mux        *http.ServeMux
+
+	srv      *http.Server
+	listener net.Listener
+	done     chan struct{}
+}
+
+// New returns a server for cfg. It does not listen until Start.
+func New(cfg Config, opts ...Option) *Server {
+	s := &Server{cfg: cfg.withDefaults(), name: "http", mux: http.NewServeMux()}
+	for _, o := range opts {
+		o(s)
+	}
+	s.mux.HandleFunc("GET /healthz", s.healthz)
+	s.mux.HandleFunc("GET /readyz", s.readyz)
+	return s
+}
+
+// Handle registers h for a ServeMux pattern such as "GET /payruns/{id}".
+func (s *Server) Handle(pattern string, h http.Handler) { s.mux.Handle(pattern, h) }
+
+// HandleFunc registers an error-returning handler for a ServeMux pattern.
+// A returned error is written as a JSON error response unless the handler
+// already wrote one.
+func (s *Server) HandleFunc(pattern string, h func(w http.ResponseWriter, r *http.Request) error) {
+	s.mux.Handle(pattern, HandlerFunc(h))
+}
+
+// Handler returns the complete handler (middleware and routes), for tests
+// with httptest or for mounting elsewhere.
+func (s *Server) Handler() http.Handler {
+	var h http.Handler = jsonNotFound(s.mux)
+	for i := len(s.middleware) - 1; i >= 0; i-- {
+		h = s.middleware[i](h)
+	}
+	h = limitBody(h, s.cfg.MaxBodyBytes)
+	h = recoverer(h)
+	h = accessLog(h)
+	h = requestID(h)
+	return h
+}
+
+// Name returns the component name.
+func (s *Server) Name() string { return s.name }
+
+// Addr returns the address the server listens on, after Start; useful with
+// Addr ":0" in tests.
+func (s *Server) Addr() string {
+	if s.listener == nil {
+		return ""
+	}
+	return s.listener.Addr().String()
+}
+
+// Start listens on the configured address and serves in the background. A
+// listen error (such as the port being taken) fails Start; a later serve
+// error shuts the app down via app.Fail.
+func (s *Server) Start(ctx context.Context) error {
+	if s.log == nil {
+		s.log = log.FromContext(ctx)
+	}
+	s.log = s.log.With("component", s.name)
+	ln, err := net.Listen("tcp", s.cfg.Addr)
+	if err != nil {
+		return fmt.Errorf("listen on %s: %w", s.cfg.Addr, err)
+	}
+	s.listener = ln
+	base := log.WithContext(context.WithoutCancel(ctx), s.log)
+	s.srv = &http.Server{
+		Handler:           s.Handler(),
+		ReadHeaderTimeout: s.cfg.ReadHeaderTimeout,
+		ReadTimeout:       s.cfg.ReadTimeout,
+		WriteTimeout:      s.cfg.WriteTimeout,
+		IdleTimeout:       s.cfg.IdleTimeout,
+		BaseContext:       func(net.Listener) context.Context { return base },
+		ErrorLog:          slog.NewLogLogger(s.log.Handler(), slog.LevelWarn),
+	}
+	s.done = make(chan struct{})
+	go func() {
+		defer close(s.done)
+		var err error
+		if s.cfg.TLSCertFile != "" && s.cfg.TLSKeyFile != "" {
+			err = s.srv.ServeTLS(ln, s.cfg.TLSCertFile, s.cfg.TLSKeyFile)
+		} else {
+			err = s.srv.Serve(ln)
+		}
+		if err != nil && !errors.Is(err, http.ErrServerClosed) {
+			app.Fail(ctx, fmt.Errorf("http server: %w", err))
+		}
+	}()
+	s.log.Info("http server listening", "addr", ln.Addr().String())
+	return nil
+}
+
+// Stop stops accepting connections and waits for in-flight requests to
+// finish, up to ctx's deadline; then it closes the remaining connections.
+func (s *Server) Stop(ctx context.Context) error {
+	if s.srv == nil {
+		return nil
+	}
+	err := s.srv.Shutdown(ctx)
+	if err != nil {
+		_ = s.srv.Close()
+	}
+	<-s.done
+	return err
+}
+
+func (s *Server) healthz(w http.ResponseWriter, _ *http.Request) {
+	_ = JSON(w, http.StatusOK, map[string]string{"status": "ok"})
+}
+
+func (s *Server) readyz(w http.ResponseWriter, r *http.Request) {
+	if s.health == nil {
+		_ = JSON(w, http.StatusOK, health.Report{Status: health.StatusUp, Checks: map[string]health.Result{}})
+		return
+	}
+	rep := s.health.Check(r.Context())
+	status := http.StatusOK
+	if !rep.OK() {
+		status = http.StatusServiceUnavailable
+	}
+	_ = JSON(w, status, rep)
+}
