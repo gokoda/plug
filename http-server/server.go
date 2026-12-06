@@ -17,6 +17,10 @@
 // "request_id"}}. Errors without a kind are logged and shown as "internal
 // error". There is no response envelope: write what you mean with JSON.
 //
+// Every request gets an OpenTelemetry server span (continuing the caller's
+// traceparent) and an http.server.request.duration measurement; both are
+// no-ops until github.com/gokoda/plug/telemetry installs a provider.
+//
 // Trade-off: the standard ServeMux keeps dependencies at zero and its
 // patterns ("POST /payruns/{id}/approve") cover APIs well; for anything
 // fancier, pass any http.Handler to Handle.
@@ -144,6 +148,7 @@ func (s *Server) Handler() http.Handler {
 	h = limitBody(h, s.cfg.MaxBodyBytes)
 	h = recoverer(h)
 	h = accessLog(h)
+	h = traced(h)
 	h = requestID(h)
 	return h
 }
