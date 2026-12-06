@@ -14,7 +14,8 @@
 // one, so repositories don't need a separate transactional API. Open does no
 // network I/O; the pool connects on first use, and Start (called by app.App)
 // checks the connection with retries so a service fails fast when Postgres
-// is unreachable.
+// is unreachable. Each query gets an OpenTelemetry span, a no-op until
+// github.com/gokoda/plug/telemetry installs a provider.
 package pg
 
 import (
@@ -97,6 +98,7 @@ func poolConfig(cfg Config) (*pgxpool.Config, error) {
 	if cfg.SimpleProtocol {
 		pc.ConnConfig.DefaultQueryExecMode = pgx.QueryExecModeSimpleProtocol
 	}
+	pc.ConnConfig.Tracer = queryTracer{} // WithPoolConfig can replace it
 	return pc, nil
 }
 

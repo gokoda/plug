@@ -152,3 +152,13 @@ func TestStopHonoursDeadline(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestOperation(t *testing.T) {
+	if operation("  select 1") != "SELECT" || operation("") != "query" || truncate("abcdef", 3) != "abc…" || truncate("ab", 3) != "ab" {
+		t.Error("operation/truncate")
+	}
+	pc, _ := poolConfig(Config{}.withDefaults())
+	if _, ok := pc.ConnConfig.Tracer.(queryTracer); !ok {
+		t.Error("the query tracer should be installed by default")
+	}
+}

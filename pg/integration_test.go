@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -15,6 +16,10 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/testcontainers/testcontainers-go"
 	"github.com/testcontainers/testcontainers-go/wait"
+	"go.opentelemetry.io/otel"
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+	"go.opentelemetry.io/otel/sdk/trace/tracetest"
+	"go.opentelemetry.io/otel/trace/noop"
 
 	"github.com/gokoda/core/errs"
 )
@@ -446,5 +451,23 @@ func TestIntegrationTxLockSerialises(t *testing.T) {
 	wg.Wait()
 	if err != nil || len(order) != 2 || order[0] != "first done" {
 		t.Fatalf("err = %v, order = %v", err, order)
+	}
+}
+
+func TestIntegrationQuerySpans(t *testing.T) {
+	spans := tracetest.NewSpanRecorder()
+	otel.SetTracerProvider(sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(spans)))
+	defer otel.SetTracerProvider(noop.NewTracerProvider())
+	db := migrated(t, Config{})
+	ctx := context.Background()
+	_, _ = db.Exec(ctx, "INSERT INTO payruns (id, ref, amount) VALUES ($1, $1, 1)", "span_1")
+	_, _ = db.Exec(ctx, "INSERT INTO payruns (id, ref, amount) VALUES ($1, $1, 1)", "span_1")
+	var got []string
+	for _, s := range spans.Ended() {
+		got = append(got, s.Name()+":"+s.Status().Code.String())
+	}
+	joined := strings.Join(got, ",")
+	if !strings.Contains(joined, "INSERT:Unset") || !strings.Contains(joined, "INSERT:Error") {
+		t.Errorf("spans = %v", got)
 	}
 }
