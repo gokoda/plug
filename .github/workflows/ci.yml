@@ -10,7 +10,7 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        module: [pg, http-server, http-client, grpc-server]
+        module: [pg, http-server, http-client, grpc-server, grpc-client]
     defaults:
       run:
         working-directory: ${{ matrix.module }}
@@ -31,7 +31,7 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        module: [pg, http-server, http-client, grpc-server]
+        module: [pg, http-server, http-client, grpc-server, grpc-client]
     defaults:
       run:
         working-directory: ${{ matrix.module }}
