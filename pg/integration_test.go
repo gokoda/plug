@@ -22,6 +22,7 @@ import (
 	"go.opentelemetry.io/otel/trace/noop"
 
 	"github.com/gokoda/core/errs"
+	"github.com/gokoda/core/gokoda"
 )
 
 //go:embed testdata/migrations/*.sql
@@ -469,5 +470,51 @@ func TestIntegrationQuerySpans(t *testing.T) {
 	joined := strings.Join(got, ",")
 	if !strings.Contains(joined, "INSERT:Unset") || !strings.Contains(joined, "INSERT:Error") {
 		t.Errorf("spans = %v", got)
+	}
+}
+
+// checker counts the migrated table when it starts, which is after the
+// database it depends on.
+type checker struct {
+	DB    *DB
+	count chan int
+}
+
+func (c *checker) Name() string { return "checker" }
+func (c *checker) Start(ctx context.Context) error {
+	var n int
+	err := c.DB.QueryRow(ctx, "SELECT count(*) FROM payruns").Scan(&n)
+	if err != nil {
+		return err
+	}
+	c.count <- n
+	return nil
+}
+func (c *checker) Stop(context.Context) error { return nil }
+
+func TestIntegrationModuleMigratesOnStart(t *testing.T) {
+	t.Setenv("POSTGRES_URL", pgURL)
+	t.Setenv("POSTGRES_SCHEMA", "module_test")
+	c := &checker{count: make(chan int, 1)}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	svc := gokoda.New("payroll").
+		Modules(Module(WithMigrations(testMigrations, Dir("testdata/migrations")))).
+		Bind(func(b *gokoda.Binder) { b.Use(c) })
+	done := make(chan error, 1)
+	go func() { done <- svc.Run(ctx) }()
+	select {
+	case n := <-c.count:
+		if n != 0 {
+			t.Errorf("count = %d", n)
+		}
+	case err := <-done:
+		t.Fatalf("service stopped: %v", err)
+	case <-time.After(30 * time.Second):
+		t.Fatal("the checker never started")
+	}
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatal(err)
 	}
 }

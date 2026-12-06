@@ -21,6 +21,7 @@ package pg
 import (
 	"context"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"strconv"
 	"time"
@@ -106,9 +107,11 @@ func poolConfig(cfg Config) (*pgxpool.Config, error) {
 type Option func(*options)
 
 type options struct {
-	log      *slog.Logger
-	name     string
-	poolHook func(*pgxpool.Config)
+	log        *slog.Logger
+	name       string
+	poolHook   func(*pgxpool.Config)
+	migrations fs.FS
+	migrateOps []MigrateOption
 }
 
 // WithLogger sets the logger (default: log.FromContext of Open's context).
@@ -123,13 +126,22 @@ func WithName(name string) Option { return func(o *options) { o.name = name } }
 // so on.
 func WithPoolConfig(fn func(*pgxpool.Config)) Option { return func(o *options) { o.poolHook = fn } }
 
+// MigrateOnStart makes Start apply the migrations in fsys (see Migrate)
+// once Postgres answers, so everything that starts after the database sees
+// the current schema.
+func MigrateOnStart(fsys fs.FS, opts ...MigrateOption) Option {
+	return func(o *options) { o.migrations, o.migrateOps = fsys, opts }
+}
+
 // DB is a Postgres connection pool. It is an app.Component and a
 // health.Checker, and safe for concurrent use.
 type DB struct {
-	pool *pgxpool.Pool
-	cfg  Config
-	log  *slog.Logger
-	name string
+	pool       *pgxpool.Pool
+	cfg        Config
+	log        *slog.Logger
+	name       string
+	migrations fs.FS
+	migrateOps []MigrateOption
 }
 
 // Open builds a pool from cfg. It validates the settings but does not
@@ -155,7 +167,7 @@ func Open(ctx context.Context, cfg Config, opts ...Option) (*DB, error) {
 	if err != nil {
 		return nil, errs.Wrap(err, errs.KindInvalid, "cannot create postgres pool")
 	}
-	return &DB{pool: pool, cfg: cfg, log: o.log.With("component", o.name), name: o.name}, nil
+	return &DB{pool: pool, cfg: cfg, log: o.log.With("component", o.name), name: o.name, migrations: o.migrations, migrateOps: o.migrateOps}, nil
 }
 
 // Pool returns the underlying pgx pool, for anything this package doesn't
@@ -176,6 +188,11 @@ func (db *DB) Start(ctx context.Context) error {
 	}
 	cc := db.pool.Config().ConnConfig
 	db.log.Info("connected to postgres", "host", cc.Host, "database", cc.Database, "schema", db.cfg.Schema)
+	if db.migrations != nil {
+		if err := Migrate(ctx, db, db.migrations, db.migrateOps...); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 
