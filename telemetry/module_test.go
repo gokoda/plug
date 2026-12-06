@@ -3,6 +3,7 @@ package telemetry_test
 import (
 	"context"
 	"testing"
+	"time"
 
 	"go.opentelemetry.io/otel"
 
@@ -25,7 +26,9 @@ func TestModuleInstallsProviders(t *testing.T) {
 		t.Error("the module must install a recording tracer provider")
 	}
 	span.End()
-	_ = u.Telemetry.Stop(context.Background())
+	stopCtx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancel()
+	_ = u.Telemetry.Stop(stopCtx) // nothing listens at the endpoint
 	t.Setenv("OTEL_SAMPLE_RATIO", "lots")
 	if _, err := gokoda.New("x").Modules(telemetry.Module()).Build(context.Background()); err == nil {
 		t.Error("bad settings must fail the service")
