@@ -4,7 +4,7 @@ go 1.26.5
 
 require (
 	github.com/apache/pulsar-client-go v0.21.0
-	github.com/gokoda/core v0.0.0-20261206170652-163e42eccc72
+	github.com/gokoda/core v0.1.0
 	github.com/testcontainers/testcontainers-go v0.45.0
 	go.opentelemetry.io/otel v1.48.0
 	go.opentelemetry.io/otel/sdk v1.48.0
@@ -42,7 +42,7 @@ require (
 	github.com/go-ole/go-ole v1.3.0 // indirect
 	github.com/go-viper/mapstructure/v2 v2.4.0 // indirect
 	github.com/gogo/protobuf v1.3.2 // indirect
-	github.com/gokoda/ids v0.0.0-20261206102215-d51cff50edc8 // indirect
+	github.com/gokoda/ids v0.1.0 // indirect
 	github.com/golang-jwt/jwt/v5 v5.2.2 // indirect
 	github.com/google/gofuzz v1.2.0 // indirect
 	github.com/google/shlex v0.0.0-20191202100458-e7afc7fbc510 // indirect

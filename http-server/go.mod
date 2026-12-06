@@ -3,8 +3,8 @@ module github.com/gokoda/plug/http-server
 go 1.26.5
 
 require (
-	github.com/gokoda/core v0.0.0-20261206170652-163e42eccc72
-	github.com/gokoda/ids v0.0.0-20261206124321-e66aeb02a279
+	github.com/gokoda/core v0.1.0
+	github.com/gokoda/ids v0.1.0
 	go.opentelemetry.io/otel v1.48.0
 	go.opentelemetry.io/otel/metric v1.48.0
 	go.opentelemetry.io/otel/sdk v1.48.0
