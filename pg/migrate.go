@@ -50,19 +50,11 @@ func Migrate(ctx context.Context, db *DB, fsys fs.FS, opts ...MigrateOption) err
 		}
 	}
 
-	sqlDB := stdlib.OpenDBFromPool(db.pool) // closing it leaves the pool open
-	defer sqlDB.Close()
-	locker, err := lock.NewPostgresSessionLocker()
+	provider, closeDB, err := newProvider(db, sub, dir)
 	if err != nil {
-		return fmt.Errorf("pg: migration lock: %w", err)
+		return err
 	}
-	provider, err := goose.NewProvider(goose.DialectPostgres, sqlDB, sub, goose.WithSessionLocker(locker))
-	if errors.Is(err, goose.ErrNoMigrations) {
-		return fmt.Errorf("pg: no migrations found in %q", dir)
-	}
-	if err != nil {
-		return fmt.Errorf("pg: migrations: %w", err)
-	}
+	defer closeDB()
 	results, err := provider.Up(ctx)
 	for _, r := range results {
 		if r.Error == nil {
@@ -92,4 +84,71 @@ func migrationsFS(fsys fs.FS, dir string) (fs.FS, string, error) {
 		return nil, dir, fmt.Errorf("pg: migrations directory %q: %w", dir, err)
 	}
 	return sub, dir, nil
+}
+
+// MigrateDown rolls back the last steps applied migrations, newest first,
+// using each file's "-- +goose Down" section. It takes the same options and
+// lock as Migrate.
+func MigrateDown(ctx context.Context, db *DB, fsys fs.FS, steps int, opts ...MigrateOption) error {
+	var o migrateOptions
+	for _, fn := range opts {
+		fn(&o)
+	}
+	sub, dir, err := migrationsFS(fsys, o.dir)
+	if err != nil {
+		return err
+	}
+	provider, closeDB, err := newProvider(db, sub, dir)
+	if err != nil {
+		return err
+	}
+	defer closeDB()
+	for range steps {
+		r, err := provider.Down(ctx)
+		if errors.Is(err, goose.ErrNoNextVersion) {
+			return nil // nothing left to roll back
+		}
+		if err != nil {
+			return fmt.Errorf("pg: migrate down: %w", Error(err))
+		}
+		db.log.Info("rolled back migration", "version", r.Source.Version, "file", r.Source.Path, "took", r.Duration)
+	}
+	return nil
+}
+
+// MigrationVersion returns the newest applied migration version (0 if none).
+func MigrationVersion(ctx context.Context, db *DB, fsys fs.FS, opts ...MigrateOption) (int64, error) {
+	var o migrateOptions
+	for _, fn := range opts {
+		fn(&o)
+	}
+	sub, dir, err := migrationsFS(fsys, o.dir)
+	if err != nil {
+		return 0, err
+	}
+	provider, closeDB, err := newProvider(db, sub, dir)
+	if err != nil {
+		return 0, err
+	}
+	defer closeDB()
+	return provider.GetDBVersion(ctx)
+}
+
+func newProvider(db *DB, sub fs.FS, dir string) (*goose.Provider, func(), error) {
+	sqlDB := stdlib.OpenDBFromPool(db.pool) // closing it leaves the pool open
+	locker, err := lock.NewPostgresSessionLocker()
+	if err != nil {
+		sqlDB.Close()
+		return nil, nil, fmt.Errorf("pg: migration lock: %w", err)
+	}
+	provider, err := goose.NewProvider(goose.DialectPostgres, sqlDB, sub, goose.WithSessionLocker(locker))
+	if errors.Is(err, goose.ErrNoMigrations) {
+		sqlDB.Close()
+		return nil, nil, fmt.Errorf("pg: no migrations found in %q", dir)
+	}
+	if err != nil {
+		sqlDB.Close()
+		return nil, nil, fmt.Errorf("pg: migrations: %w", err)
+	}
+	return provider, func() { _ = sqlDB.Close() }, nil
 }
