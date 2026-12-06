@@ -33,6 +33,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"sync/atomic"
 	"time"
 
 	"github.com/gokoda/core/app"
@@ -111,6 +112,7 @@ type Server struct {
 
 	srv      *http.Server
 	listener net.Listener
+	addr     atomic.Pointer[string] // the bound address, set by Start
 	done     chan struct{}
 }
 
@@ -159,10 +161,10 @@ func (s *Server) Name() string { return s.name }
 // Addr returns the address the server listens on, after Start; useful with
 // Addr ":0" in tests.
 func (s *Server) Addr() string {
-	if s.listener == nil {
-		return ""
+	if a := s.addr.Load(); a != nil {
+		return *a
 	}
-	return s.listener.Addr().String()
+	return ""
 }
 
 // Start listens on the configured address and serves in the background. A
@@ -178,6 +180,8 @@ func (s *Server) Start(ctx context.Context) error {
 		return fmt.Errorf("listen on %s: %w", s.cfg.Addr, err)
 	}
 	s.listener = ln
+	bound := ln.Addr().String()
+	s.addr.Store(&bound)
 	base := log.WithContext(context.WithoutCancel(ctx), s.log)
 	s.srv = &http.Server{
 		Handler:           s.Handler(),
