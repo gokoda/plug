@@ -90,18 +90,19 @@ func (p *Producer[T]) Send(ctx context.Context, key string, v T) error {
 	return p.SendMessage(ctx, Message[T]{Key: key, Value: v})
 }
 
-// SendMessage sends a message with properties and an event time. The
-// request ID in ctx is added as a property.
+// SendMessage sends a message with properties, an event time and,
+// optionally, a delivery time (DeliverAt). The request ID in ctx is added
+// as a property.
 func (p *Producer[T]) SendMessage(ctx context.Context, m Message[T]) error {
 	data, err := p.codec.Encode(m.Value)
 	if err != nil {
 		return errs.Wrap(err, errs.KindInvalid, "cannot encode a message for %s", p.topic)
 	}
-	return send(ctx, p.producer, p.topic, m.Key, data, m.Properties, m.EventTime)
+	return send(ctx, p.producer, p.topic, m.Key, data, m.Properties, m.EventTime, m.DeliverAt)
 }
 
 // send is shared by Producer and Publisher.
-func send(ctx context.Context, get func() (ap.Producer, error), topic, key string, data []byte, props map[string]string, at time.Time) error {
+func send(ctx context.Context, get func() (ap.Producer, error), topic, key string, data []byte, props map[string]string, at, deliverAt time.Time) error {
 	prod, err := get()
 	if err != nil {
 		return err
@@ -114,6 +115,7 @@ func send(ctx context.Context, get func() (ap.Producer, error), topic, key strin
 		Key:        key,
 		Properties: outProperties(ctx, props),
 		EventTime:  at,
+		DeliverAt:  deliverAt,
 	})
 	if err != nil {
 		if ctx.Err() != nil {

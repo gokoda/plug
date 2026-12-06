@@ -33,7 +33,11 @@ The dead-letter topic defaults to `<topic>-<subscription>-DLQ`.
 
 ## Consumers
 
-`ConsumerConfig` takes `Topic` or `Topics`, a required `Subscription`, and `Mode`: `key_shared` (default; per-key order across replicas), `shared`, `failover` or `exclusive`. `Concurrency` handles several messages at once while keeping messages with the same key in order. New subscriptions start from the oldest retained message unless `FromLatest` is set. If receiving fails, the app shuts down via `app.Fail`; `Stop` lets messages in hand finish.
+`ConsumerConfig` takes `Topic`, `Topics` or a `TopicsPattern` (a regular expression over one namespace, picking up new topics as they appear), a required `Subscription`, and `Mode`: `key_shared` (default; per-key order across replicas), `shared`, `failover` or `exclusive`. `Concurrency` handles several messages at once while keeping messages with the same key in order. New subscriptions start from the oldest retained message unless `FromLatest` is set. If receiving fails, the app shuts down via `app.Fail`; `Stop` lets messages in hand finish.
+
+## Scheduled delivery
+
+`producer.SendMessage(ctx, pulsar.Message[T]{Value: v, DeliverAt: when})` delays delivery until `when` for `shared` and `key_shared` subscriptions (`membus` delivers at once).
 
 ## Codecs
 

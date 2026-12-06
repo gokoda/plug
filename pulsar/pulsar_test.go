@@ -87,6 +87,13 @@ func TestConsumerConfig(t *testing.T) {
 	if _, err := (ConsumerConfig{Subscription: "s"}).withDefaults(); err == nil {
 		t.Error("missing topic should fail")
 	}
+	pc, err := ConsumerConfig{TopicsPattern: "persistent://public/default/payroll-.*", Subscription: "audit"}.withDefaults()
+	if err != nil || pc.DeadLetterTopic != "persistent://public/default/audit-DLQ" {
+		t.Errorf("pattern config = %+v, %v", pc, err)
+	}
+	if _, err := (ConsumerConfig{Topic: "t", TopicsPattern: "x.*", Subscription: "s"}).withDefaults(); err == nil {
+		t.Error("topics and a pattern together should fail")
+	}
 	if _, err := (ConsumerConfig{Topic: "t"}).withDefaults(); err == nil {
 		t.Error("missing subscription should fail")
 	}

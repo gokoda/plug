@@ -12,7 +12,9 @@
 // errs.KindInvalid error or a payload that doesn't decode dead-letters the
 // message at once; any other error redelivers it immediately, up to
 // MaxRedeliveries (default 3), then dead-letters it. Send never reports
-// handler errors, just as a real producer doesn't.
+// handler errors, just as a real producer doesn't. Messages with DeliverAt
+// are delivered at once, keeping the time on the recorded message, so tests
+// don't wait.
 //
 // The bus is also a core/event.Publisher (see Publisher) and can dispatch
 // events to a core/event.Mux (see SubscribeEvents).
@@ -162,7 +164,7 @@ func (p *Producer[T]) SendMessage(ctx context.Context, m pulsar.Message[T]) erro
 	if err != nil {
 		return errs.Wrap(err, errs.KindInvalid, "cannot encode a message for %s", p.topic)
 	}
-	p.bus.send(ctx, pulsar.Message[[]byte]{Key: m.Key, Topic: p.topic, Value: data, Properties: m.Properties, EventTime: m.EventTime})
+	p.bus.send(ctx, pulsar.Message[[]byte]{Key: m.Key, Topic: p.topic, Value: data, Properties: m.Properties, EventTime: m.EventTime, DeliverAt: m.DeliverAt})
 	return nil
 }
 

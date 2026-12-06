@@ -4,6 +4,7 @@ import (
 	"context"
 	"maps"
 	"sync"
+	"time"
 
 	ap "github.com/apache/pulsar-client-go/pulsar"
 
@@ -95,7 +96,7 @@ func (p *Publisher) Publish(ctx context.Context, msgs ...event.Message) error {
 		}
 		props[PropEventID], props[PropEventName] = m.ID, m.Name
 		get := func() (ap.Producer, error) { return p.producer(topic) }
-		if err := send(ctx, get, topic, m.Key, m.Data, props, m.Time); err != nil {
+		if err := send(ctx, get, topic, m.Key, m.Data, props, m.Time, time.Time{}); err != nil {
 			return err
 		}
 	}

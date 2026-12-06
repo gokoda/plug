@@ -21,13 +21,17 @@ const (
 
 // Message is a message with a decoded value.
 type Message[T any] struct {
-	ID           string            // the Pulsar message ID (set on consume)
-	Key          string            // ordering key: messages with one key are handled in order
-	Topic        string            // set on consume, without any partition suffix
-	Value        T                 // the decoded payload
-	Properties   map[string]string // application properties
-	EventTime    time.Time         // when the event happened (set to now on send if zero)
-	Redeliveries int               // how many times this message was delivered before
+	ID         string            // the Pulsar message ID (set on consume)
+	Key        string            // ordering key: messages with one key are handled in order
+	Topic      string            // set on consume, without any partition suffix
+	Value      T                 // the decoded payload
+	Properties map[string]string // application properties
+	EventTime  time.Time         // when the event happened (set to now on send if zero)
+	// DeliverAt delays delivery until this time (send only). Pulsar delays
+	// messages for shared and key_shared subscriptions; exclusive and
+	// failover subscriptions receive them at once.
+	DeliverAt    time.Time
+	Redeliveries int // how many times this message was delivered before
 }
 
 // outProperties copies props and adds the request ID from ctx.

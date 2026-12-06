@@ -326,3 +326,38 @@ func TestIntegrationStopWaitsForInFlight(t *testing.T) {
 		t.Errorf("Stop returned before the handler finished: %v, finished=%v", err, finished.Load())
 	}
 }
+
+func TestIntegrationDeliverAt(t *testing.T) {
+	c := client(t)
+	tp := topic("delayed")
+	var got collector[time.Time]
+	cons := NewConsumer(c, ConsumerConfig{Topic: tp, Subscription: "s", Mode: "shared"}, func(context.Context, Message[string]) error {
+		got.add(time.Now())
+		return nil
+	}, WithConsumerCodec(String()))
+	prod := NewProducer(c, tp, WithCodec(String()))
+	run(t, cons, prod)
+	sent := time.Now()
+	if err := prod.SendMessage(context.Background(), Message[string]{Value: "later", DeliverAt: sent.Add(3 * time.Second)}); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "delayed delivery", func() bool { return len(got.all()) == 1 })
+	if d := got.all()[0].Sub(sent); d < 2500*time.Millisecond {
+		t.Errorf("delivered after %v; want about 3s", d)
+	}
+}
+
+func TestIntegrationTopicsPattern(t *testing.T) {
+	c := client(t)
+	prefix := fmt.Sprintf("pat%d", time.Now().UnixNano())
+	a := NewProducer(c, "persistent://public/default/"+prefix+"-a", WithCodec(String()))
+	b := NewProducer(c, "persistent://public/default/"+prefix+"-b", WithCodec(String()))
+	run(t, a, b) // create both topics before subscribing
+	var got collector[string]
+	cons := NewConsumer(c, ConsumerConfig{TopicsPattern: "persistent://public/default/" + prefix + "-.*", Subscription: "audit"},
+		func(_ context.Context, m Message[string]) error { got.add(m.Value); return nil }, WithConsumerCodec(String()))
+	run(t, cons)
+	_ = a.Send(context.Background(), "k", "from-a")
+	_ = b.Send(context.Background(), "k", "from-b")
+	waitFor(t, "both topics", func() bool { return len(got.all()) == 2 })
+}

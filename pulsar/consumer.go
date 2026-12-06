@@ -6,6 +6,7 @@ import (
 	"hash/fnv"
 	"log/slog"
 	"maps"
+	"strings"
 	"sync"
 	"time"
 
@@ -26,9 +27,13 @@ type Handler[T any] func(ctx context.Context, m Message[T]) error
 
 // ConsumerConfig configures a Consumer.
 type ConsumerConfig struct {
-	Topic        string   // one topic, or
-	Topics       []string // several topics
-	Subscription string   // required: consumers sharing a subscription share the work
+	Topic  string   // one topic, or
+	Topics []string // several topics, or
+	// TopicsPattern subscribes to every topic matching a regular expression
+	// in one namespace, including topics created later, such as
+	// "persistent://public/default/payroll-.*".
+	TopicsPattern string
+	Subscription  string // required: consumers sharing a subscription share the work
 
 	// Mode is the subscription type: "key_shared" (default: per-key order
 	// across replicas), "shared", "failover" or "exclusive".
@@ -53,8 +58,11 @@ func (c ConsumerConfig) withDefaults() (ConsumerConfig, error) {
 	if c.Topic != "" {
 		c.Topics = append([]string{c.Topic}, c.Topics...)
 	}
-	if len(c.Topics) == 0 {
-		return c, errs.Invalid("pulsar consumer: a topic is required")
+	if len(c.Topics) == 0 && c.TopicsPattern == "" {
+		return c, errs.Invalid("pulsar consumer: a topic or topics pattern is required")
+	}
+	if len(c.Topics) > 0 && c.TopicsPattern != "" {
+		return c, errs.Invalid("pulsar consumer: use topics or a topics pattern, not both")
 	}
 	if c.Subscription == "" {
 		return c, errs.Invalid("pulsar consumer: a subscription is required")
@@ -66,7 +74,13 @@ func (c ConsumerConfig) withDefaults() (ConsumerConfig, error) {
 		c.MaxRedeliveries = 10
 	}
 	if c.DeadLetterTopic == "" {
-		c.DeadLetterTopic = c.Topics[0] + "-" + c.Subscription + "-DLQ"
+		if len(c.Topics) > 0 {
+			c.DeadLetterTopic = c.Topics[0] + "-" + c.Subscription + "-DLQ"
+		} else {
+			// Same namespace as the pattern: ".../ns/payroll-.*" → ".../ns/<subscription>-DLQ".
+			ns := c.TopicsPattern[:strings.LastIndex(c.TopicsPattern, "/")+1]
+			c.DeadLetterTopic = ns + c.Subscription + "-DLQ"
+		}
 	}
 	if c.NackMinDelay <= 0 {
 		c.NackMinDelay = time.Second
@@ -167,6 +181,7 @@ func (cs *Consumer[T]) Start(ctx context.Context) error {
 	}
 	o := ap.ConsumerOptions{
 		Topics:                      cs.cfg.Topics,
+		TopicsPattern:               cs.cfg.TopicsPattern,
 		SubscriptionName:            cs.cfg.Subscription,
 		Type:                        typ,
 		SubscriptionInitialPosition: pos,
@@ -209,7 +224,7 @@ func (cs *Consumer[T]) Start(ctx context.Context) error {
 		}()
 		cs.receive(rctx, ctx, work)
 	}()
-	cs.log.Info("consuming", "topics", cs.cfg.Topics, "subscription", cs.cfg.Subscription, "mode", typ)
+	cs.log.Info("consuming", "topics", cs.cfg.Topics, "pattern", cs.cfg.TopicsPattern, "subscription", cs.cfg.Subscription, "mode", typ)
 	return nil
 }
 
