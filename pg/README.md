@@ -48,10 +48,15 @@ err = db.Tx(ctx, func(ctx context.Context) error { // every db call with this ct
 | not null, check, invalid input | invalid |
 | connection errors, shutdown, overload, statement timeout | unavailable |
 
+## Transactions
+
+`db.Tx` retries the whole function (3 attempts by default, `pg.Attempts(n)`, `pg.NoRetry`) when the transaction hits a serialization failure or deadlock, so keep calls to other systems out of it. A `db.Tx` inside another becomes a savepoint: if it fails, only its own changes are undone and the outer function decides what to do.
+
 ## Tips
 
 - Use `text COLLATE "C"` for ID columns so they sort by byte order, matching `github.com/gokoda/ids`.
 - `db.TryLock(ctx, "job")` takes a session advisory lock for single-replica work; `db.TxLock(ctx, key)` serialises work on one entity inside a transaction.
+- `pg.MigrateDown(ctx, db, fsys, steps)` rolls back the newest migrations; `pg.MigrationVersion` reports the current version.
 - `pg.WithPoolConfig` gives you the pgx pool config to register types or add a tracer; `db.Pool()` is the raw pool.
 
 ## License

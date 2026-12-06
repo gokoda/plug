@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/testcontainers/testcontainers-go"
 	"github.com/testcontainers/testcontainers-go/wait"
 
@@ -235,7 +236,7 @@ func TestIntegrationTx(t *testing.T) {
 		}
 	})
 
-	t.Run("nested joins outer", func(t *testing.T) {
+	t.Run("nested commits roll back with the outer tx", func(t *testing.T) {
 		err := db.Tx(ctx, func(ctx context.Context) error {
 			if err := db.Tx(ctx, func(ctx context.Context) error { return insert(ctx, "n1") }); err != nil {
 				return err
@@ -244,6 +245,103 @@ func TestIntegrationTx(t *testing.T) {
 		})
 		if err == nil || count(t, db, ctx) != 2 {
 			t.Fatalf("inner work should roll back with the outer tx; count = %d", count(t, db, ctx))
+		}
+	})
+
+	t.Run("nested failure rolls back only the savepoint", func(t *testing.T) {
+		err := db.Tx(ctx, func(ctx context.Context) error {
+			if err := insert(ctx, "s1"); err != nil {
+				return err
+			}
+			inner := db.Tx(ctx, func(ctx context.Context) error {
+				if err := insert(ctx, "s2"); err != nil {
+					return err
+				}
+				return insert(ctx, "s1") // duplicate: fails, and only s2 is undone
+			})
+			if !errs.Is(inner, errs.KindConflict) {
+				return fmt.Errorf("inner err = %v", inner)
+			}
+			return insert(ctx, "s3") // the outer transaction is still usable
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var ids []string
+		rows, _ := db.Query(ctx, "SELECT id FROM payruns WHERE id LIKE 's%' ORDER BY id")
+		for rows.Next() {
+			var id string
+			_ = rows.Scan(&id)
+			ids = append(ids, id)
+		}
+		rows.Close()
+		if fmt.Sprint(ids) != "[s1 s3]" {
+			t.Errorf("rows = %v", ids)
+		}
+	})
+
+	t.Run("retries serialization failures", func(t *testing.T) {
+		calls := 0
+		err := db.Tx(ctx, func(ctx context.Context) error {
+			calls++
+			if calls < 3 {
+				return Error(&pgconn.PgError{Code: "40001", Message: "could not serialize access"})
+			}
+			return insert(ctx, "r1")
+		})
+		if err != nil || calls != 3 {
+			t.Fatalf("err = %v after %d calls", err, calls)
+		}
+		calls = 0
+		err = db.Tx(ctx, func(ctx context.Context) error {
+			calls++
+			return Error(&pgconn.PgError{Code: "40P01"})
+		}, NoRetry)
+		if errs.Code(err) != "retry_transaction" || calls != 1 {
+			t.Errorf("NoRetry: %v after %d calls", err, calls)
+		}
+		calls = 0
+		_ = db.Tx(ctx, func(ctx context.Context) error {
+			calls++
+			return Error(&pgconn.PgError{Code: "40001"})
+		}, Attempts(5))
+		if calls != 5 {
+			t.Errorf("Attempts(5) ran %d times", calls)
+		}
+		calls = 0
+		_ = db.Tx(ctx, func(ctx context.Context) error { calls++; return errs.Invalid("no") })
+		if calls != 1 {
+			t.Error("other errors must not be retried")
+		}
+	})
+
+	t.Run("real serialization conflict is retried", func(t *testing.T) {
+		_, _ = db.Exec(ctx, "INSERT INTO payruns (id, ref, amount) VALUES ('ctr', 'ctr', 1)")
+		var wg sync.WaitGroup
+		errc := make(chan error, 8)
+		for range 8 {
+			wg.Go(func() {
+				errc <- db.Tx(ctx, func(ctx context.Context) error {
+					var n int64
+					if err := db.QueryRow(ctx, "SELECT amount FROM payruns WHERE id = 'ctr'").Scan(&n); err != nil {
+						return err
+					}
+					_, err := db.Exec(ctx, "UPDATE payruns SET amount = $1 WHERE id = 'ctr'", n+1)
+					return err
+				}, Serializable, Attempts(20))
+			})
+		}
+		wg.Wait()
+		close(errc)
+		for err := range errc {
+			if err != nil {
+				t.Fatalf("a retried serializable tx failed: %v", err)
+			}
+		}
+		var n int64
+		_ = db.QueryRow(ctx, "SELECT amount FROM payruns WHERE id = 'ctr'").Scan(&n)
+		if n != 9 {
+			t.Errorf("counter = %d, want 9: lost updates", n)
 		}
 	})
 
@@ -263,6 +361,33 @@ func TestIntegrationTx(t *testing.T) {
 			t.Fatal(err)
 		}
 	})
+}
+
+func TestIntegrationMigrateDown(t *testing.T) {
+	db := migrated(t, Config{})
+	ctx := context.Background()
+	dir := Dir("testdata/migrations")
+	if v, err := MigrationVersion(ctx, db, testMigrations, dir); err != nil || v != 2 {
+		t.Fatalf("version = %d, %v", v, err)
+	}
+	if err := MigrateDown(ctx, db, testMigrations, 1, dir); err != nil {
+		t.Fatal(err)
+	}
+	if v, _ := MigrationVersion(ctx, db, testMigrations, dir); v != 1 {
+		t.Errorf("version after one step down = %d", v)
+	}
+	if _, err := db.Exec(ctx, "SELECT 1 FROM payslips"); err == nil {
+		t.Error("payslips should be gone")
+	}
+	if err := MigrateDown(ctx, db, testMigrations, 5, dir); err != nil {
+		t.Errorf("rolling back past the first migration should stop quietly: %v", err)
+	}
+	if v, _ := MigrationVersion(ctx, db, testMigrations, dir); v != 0 {
+		t.Errorf("version = %d", v)
+	}
+	if err := Migrate(ctx, db, testMigrations, dir); err != nil {
+		t.Fatalf("migrating up again: %v", err)
+	}
 }
 
 func TestIntegrationTryLock(t *testing.T) {
