@@ -39,13 +39,17 @@ A handler returns an error; the `errs` kind picks the status and the body is:
 
 Errors without a kind are logged with their cause and shown as `internal error`. Unknown routes and wrong methods get JSON `404`/`405` too. `httpserver.Decode` reads JSON bodies, reports malformed ones as `invalid`, and calls `Validate()` when the request type has it.
 
+## CORS and uploads
+
+Set `CORS_ORIGINS` (and `CORS_CREDENTIALS`) to answer browser preflights, or add `httpserver.CORS(cfg)` with `WithMiddleware` for finer control. `httpserver.Files(r, limits)` reads multipart uploads with per-file, count and total limits and sniffed content types.
+
 ## Health
 
 `/healthz` answers `200` while the process serves. `/readyz` serves the registry passed with `WithHealth` (usually `a.Health()`): `503` with the failing checks while a dependency is down or the app is starting or stopping.
 
 ## Configuration
 
-`ADDR` (`:8080`), `READ_HEADER_TIMEOUT` (10s), `READ_TIMEOUT` (30s), `WRITE_TIMEOUT` (30s), `IDLE_TIMEOUT` (2m), `MAX_BODY_BYTES` (1048576), `TLS_CERT_FILE` and `TLS_KEY_FILE`.
+`ADDR` (`:8080`), `READ_HEADER_TIMEOUT` (10s), `READ_TIMEOUT` (30s), `WRITE_TIMEOUT` (30s), `IDLE_TIMEOUT` (2m), `MAX_BODY_BYTES` (1048576), `TLS_CERT_FILE` and `TLS_KEY_FILE`, `CORS_ORIGINS`, `CORS_CREDENTIALS`.
 
 ## License
 
