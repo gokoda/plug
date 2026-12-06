@@ -6,6 +6,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"net/http"
 	"os"
 	"strings"
 	"sync"
@@ -27,7 +29,7 @@ import (
 	"github.com/gokoda/core/meta"
 )
 
-var brokerURL string
+var brokerURL, adminURL string
 
 func TestMain(m *testing.M) {
 	ctx := context.Background()
@@ -55,6 +57,8 @@ func TestMain(m *testing.M) {
 	host, _ := c.Host(ctx)
 	port, _ := c.MappedPort(ctx, "6650/tcp")
 	brokerURL = fmt.Sprintf("pulsar://%s:%s", host, port.Port())
+	admin, _ := c.MappedPort(ctx, "8080/tcp")
+	adminURL = fmt.Sprintf("http://%s:%s", host, admin.Port())
 	code := m.Run()
 	_ = c.Terminate(ctx)
 	os.Exit(code)
@@ -398,5 +402,47 @@ func TestIntegrationTracePropagation(t *testing.T) {
 	}
 	if !kinds[trace.SpanKindProducer] {
 		t.Error("no producer span")
+	}
+}
+
+type slipV1 struct {
+	Employee string `json:"employee"`
+	Net      int64  `json:"net"`
+}
+
+type slipBroken struct {
+	Employee int64 `json:"employee"` // a type change no reader can follow
+}
+
+func TestIntegrationSchemaRegistry(t *testing.T) {
+	c := client(t)
+	name := fmt.Sprintf("schema-%d", time.Now().UnixNano())
+	tp := "persistent://public/default/" + name
+	var got collector[slipV1]
+	cons := NewConsumer(c, ConsumerConfig{Topic: tp, Subscription: "s"}, func(_ context.Context, m Message[slipV1]) error {
+		got.add(m.Value)
+		return nil
+	}, WithConsumerCodec(JSONSchema[slipV1]()))
+	prod := NewProducer(c, tp, WithCodec(JSONSchema[slipV1]()))
+	run(t, prod, cons)
+	if err := prod.Send(context.Background(), "k", slipV1{"emp_1", 500}); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "schema'd delivery", func() bool { return len(got.all()) == 1 })
+
+	resp, err := http.Get(adminURL + "/admin/v2/schemas/public/default/" + name + "/schema")
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != 200 || !strings.Contains(string(body), `"type":"JSON"`) || !strings.Contains(string(body), "employee") {
+		t.Fatalf("registry: %d %s", resp.StatusCode, body)
+	}
+
+	broken := NewProducer(c, tp, WithCodec(JSONSchema[slipBroken]()))
+	if err := broken.Start(context.Background()); err == nil {
+		_ = broken.Stop(context.Background())
+		t.Error("an incompatible schema should be rejected by the broker")
 	}
 }

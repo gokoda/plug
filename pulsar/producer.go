@@ -13,7 +13,8 @@ import (
 // ProducerOption configures a Producer.
 type ProducerOption[T any] func(*Producer[T])
 
-// WithCodec sets how values are encoded (default JSON).
+// WithCodec sets how values are encoded (default JSON). A SchemaCodec such
+// as JSONSchema or ProtoSchema also registers its schema with the broker.
 func WithCodec[T any](c Codec[T]) ProducerOption[T] { return func(p *Producer[T]) { p.codec = c } }
 
 // WithProducerOptions adjusts the native producer options (batching,
@@ -72,7 +73,7 @@ func (p *Producer[T]) producer() (ap.Producer, error) {
 	if p.p != nil {
 		return p.p, nil
 	}
-	o := ap.ProducerOptions{Topic: p.topic, DisableBatching: true}
+	o := ap.ProducerOptions{Topic: p.topic, DisableBatching: true, Schema: schemaOf(p.codec)}
 	if p.native != nil {
 		p.native(&o)
 	}

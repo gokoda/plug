@@ -186,6 +186,7 @@ func (cs *Consumer[T]) Start(ctx context.Context) error {
 		Type:                        typ,
 		SubscriptionInitialPosition: pos,
 		NackBackoffPolicy:           nackBackoff{cs.cfg.NackMinDelay, cs.cfg.NackMaxDelay},
+		Schema:                      schemaOf(cs.codec),
 		DLQ: &ap.DLQPolicy{
 			MaxDeliveries:   cs.cfg.MaxRedeliveries + 1,
 			DeadLetterTopic: cs.cfg.DeadLetterTopic,
