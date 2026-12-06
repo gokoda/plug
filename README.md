@@ -7,6 +7,8 @@
 | Module | Package | What it gives you |
 | --- | --- | --- |
 | `github.com/gokoda/plug/pg` | `pg` | Postgres pool, transactions in the context, migrations, advisory locks, errors mapped to `errs` kinds |
+| `github.com/gokoda/plug/http-server` | `httpserver` | HTTP API on `net/http`: error-returning handlers, JSON errors, request IDs, access log, `/healthz` and `/readyz` |
+| `github.com/gokoda/plug/http-client` | `httpclient` | Typed JSON calls, retries for safe requests, request ID propagation, error responses back to `errs` kinds |
 
 Every adapter loads its `Config` with `github.com/gokoda/core/config`, plugs into `app.App` as a component, and maps driver errors to `github.com/gokoda/core/errs` kinds.
 
