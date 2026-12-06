@@ -1,6 +1,9 @@
 // Package httpclient calls HTTP APIs: JSON in and out with typed helpers,
 // retries with backoff for safe requests, request ID propagation, and
-// error responses turned back into errs kinds.
+// error responses turned back into errs kinds. Each call gets an
+// OpenTelemetry client span (the traceparent header carries it to the
+// server) and an http.client.request.duration measurement; both are no-ops
+// until github.com/gokoda/plug/telemetry installs a provider.
 //
 //	ledger := httpclient.New(cfg.Ledger) // BaseURL, Timeout, Retries
 //	bal, err := httpclient.Get[Balance](ctx, ledger, "/balances/"+id)
@@ -179,9 +182,14 @@ func (c *Client) Do(req *http.Request) (*http.Response, error) {
 	if retryable(req) {
 		attempts += c.cfg.Retries
 	}
+	ctx, span := startSpan(ctx, req)
+	defer span.End()
+	req = req.WithContext(ctx)
+	tries := 0
 	var resp *http.Response
 	start := time.Now()
 	err := retry.Do(ctx, func(ctx context.Context) error {
+		tries++
 		if resp != nil { // a retried response; drain and close it
 			_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
 			resp.Body.Close()
@@ -199,6 +207,7 @@ func (c *Client) Do(req *http.Request) (*http.Response, error) {
 	}, retry.Attempts(attempts), retry.WithBackoff(c.backoff), retry.If(func(err error) bool {
 		return errs.Is(err, errs.KindUnavailable)
 	}))
+	endSpan(ctx, span, req, resp, err, tries, start)
 	if resp != nil {
 		// The last attempt's response is returned even when its status asked
 		// for a retry; the caller decides what a 503 means.
