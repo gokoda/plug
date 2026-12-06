@@ -24,6 +24,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
+	"sync/atomic"
 	"time"
 
 	"google.golang.org/grpc"
@@ -127,6 +128,7 @@ type Server struct {
 
 	grpc     *grpc.Server
 	listener net.Listener
+	addr     atomic.Pointer[string] // the bound address, set by Start
 	done     chan struct{}
 }
 
@@ -176,10 +178,10 @@ func (s *Server) Name() string { return s.name }
 // Addr returns the address the server listens on, after Start; useful with
 // Addr ":0" in tests.
 func (s *Server) Addr() string {
-	if s.listener == nil {
-		return ""
+	if a := s.addr.Load(); a != nil {
+		return *a
 	}
-	return s.listener.Addr().String()
+	return ""
 }
 
 // Start listens and serves in the background. A listen error fails Start; a
@@ -194,6 +196,8 @@ func (s *Server) Start(ctx context.Context) error {
 		return fmt.Errorf("listen on %s: %w", s.cfg.Addr, err)
 	}
 	s.listener = ln
+	bound := ln.Addr().String()
+	s.addr.Store(&bound)
 	s.done = make(chan struct{})
 	go func() {
 		defer close(s.done)
