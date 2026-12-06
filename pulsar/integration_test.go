@@ -1,0 +1,328 @@
+//go:build integration
+
+package pulsar
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/testcontainers/testcontainers-go"
+	"github.com/testcontainers/testcontainers-go/wait"
+
+	"github.com/gokoda/core/errs"
+	"github.com/gokoda/core/event"
+	"github.com/gokoda/core/meta"
+)
+
+var brokerURL string
+
+func TestMain(m *testing.M) {
+	ctx := context.Background()
+	c, err := testcontainers.GenericContainer(ctx, testcontainers.GenericContainerRequest{
+		ContainerRequest: testcontainers.ContainerRequest{
+			Image: "apachepulsar/pulsar:5.0.0",
+			// Pulsar 5 standalone doesn't create topics on first use; turn it on for tests.
+			Cmd:          []string{"sh", "-c", "bin/apply-config-from-env.py conf/standalone.conf && exec bin/pulsar standalone"},
+			ExposedPorts: []string{"6650/tcp", "8080/tcp"},
+			Env: map[string]string{
+				"PULSAR_MEM":                 "-Xms512m -Xmx512m -XX:MaxDirectMemorySize=256m",
+				"allowAutoTopicCreation":     "true",
+				"allowAutoTopicCreationType": "non-partitioned",
+			},
+			WaitingFor: wait.ForHTTP("/admin/v2/namespaces/public/default").WithPort("8080/tcp").
+				WithStatusCodeMatcher(func(s int) bool { return s == 200 }).
+				WithStartupTimeout(3 * time.Minute),
+		},
+		Started: true,
+	})
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "start pulsar container:", err)
+		os.Exit(1)
+	}
+	host, _ := c.Host(ctx)
+	port, _ := c.MappedPort(ctx, "6650/tcp")
+	brokerURL = fmt.Sprintf("pulsar://%s:%s", host, port.Port())
+	code := m.Run()
+	_ = c.Terminate(ctx)
+	os.Exit(code)
+}
+
+var topicN atomic.Int64
+
+func topic(name string) string {
+	return fmt.Sprintf("persistent://public/default/%s-%d-%d", name, time.Now().UnixNano(), topicN.Add(1))
+}
+
+func client(t *testing.T) *Client {
+	t.Helper()
+	c, err := Open(context.Background(), Config{URL: brokerURL}, quiet)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = c.Stop(context.Background()) })
+	return c
+}
+
+type component interface {
+	Start(context.Context) error
+	Stop(context.Context) error
+}
+
+func run(t *testing.T, cs ...component) {
+	t.Helper()
+	for _, c := range cs {
+		if err := c.Start(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Cleanup(func() {
+		for i := len(cs) - 1; i >= 0; i-- {
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			if err := cs[i].Stop(ctx); err != nil {
+				t.Errorf("stop: %v", err)
+			}
+			cancel()
+		}
+	})
+}
+
+func waitFor(t *testing.T, what string, cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(30 * time.Second)
+	for !cond() {
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out waiting for %s", what)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+}
+
+// collector is a thread-safe list for handlers.
+type collector[T any] struct {
+	mu    sync.Mutex
+	items []T
+}
+
+func (c *collector[T]) add(v T) { c.mu.Lock(); c.items = append(c.items, v); c.mu.Unlock() }
+func (c *collector[T]) all() []T {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return append([]T(nil), c.items...)
+}
+
+func TestIntegrationTypedRoundTrip(t *testing.T) {
+	c := client(t)
+	tp := topic("payslips")
+	var got collector[Message[payslip]]
+	var reqIDs collector[string]
+	cons := NewConsumer(c, ConsumerConfig{Topic: tp, Subscription: "mailer"}, func(ctx context.Context, m Message[payslip]) error {
+		got.add(m)
+		reqIDs.add(meta.RequestID(ctx))
+		return nil
+	})
+	prod := NewProducer[payslip](c, tp)
+	run(t, cons, prod)
+
+	ctx := meta.WithRequestID(context.Background(), "req_rt")
+	if err := prod.SendMessage(ctx, Message[payslip]{Key: "emp_1", Value: payslip{"emp_1", 500}, Properties: map[string]string{"tenant": "acme"}}); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "delivery", func() bool { return len(got.all()) == 1 })
+	m := got.all()[0]
+	if m.Value != (payslip{"emp_1", 500}) || m.Key != "emp_1" || m.Topic != tp || m.Properties["tenant"] != "acme" || m.ID == "" || m.EventTime.IsZero() {
+		t.Errorf("message = %+v", m)
+	}
+	if reqIDs.all()[0] != "req_rt" {
+		t.Errorf("request id = %q", reqIDs.all()[0])
+	}
+}
+
+func deadLetterReader(t *testing.T, c *Client, tp string) *collector[Message[[]byte]] {
+	t.Helper()
+	var dead collector[Message[[]byte]]
+	r := NewConsumer(c, ConsumerConfig{Topic: tp, Subscription: "inspector"}, func(_ context.Context, m Message[[]byte]) error {
+		dead.add(m)
+		return nil
+	}, WithConsumerCodec(Raw()))
+	run(t, r)
+	return &dead
+}
+
+func TestIntegrationRetryThenSucceed(t *testing.T) {
+	c := client(t)
+	tp := topic("flaky")
+	var calls atomic.Int32
+	var redeliveries collector[int]
+	cons := NewConsumer(c, ConsumerConfig{Topic: tp, Subscription: "s", NackMinDelay: 100 * time.Millisecond, NackMaxDelay: 400 * time.Millisecond},
+		func(_ context.Context, m Message[string]) error {
+			redeliveries.add(m.Redeliveries)
+			if calls.Add(1) < 3 {
+				return errs.Unavailable("downstream warming up")
+			}
+			return nil
+		}, WithConsumerCodec(String()))
+	prod := NewProducer(c, tp, WithCodec(String()))
+	run(t, cons, prod)
+	if err := prod.Send(context.Background(), "k", "hello"); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "three attempts", func() bool { return calls.Load() == 3 })
+	time.Sleep(time.Second)
+	if calls.Load() != 3 {
+		t.Errorf("acked message redelivered: %d calls", calls.Load())
+	}
+	if r := redeliveries.all(); r[0] != 0 || r[2] != 2 {
+		t.Errorf("redelivery counts = %v", r)
+	}
+}
+
+func TestIntegrationInvalidGoesStraightToDLQ(t *testing.T) {
+	c := client(t)
+	tp := topic("invalid")
+	dlq := tp + "-dlq"
+	dead := deadLetterReader(t, c, dlq)
+	var calls atomic.Int32
+	cons := NewConsumer(c, ConsumerConfig{Topic: tp, Subscription: "s", DeadLetterTopic: dlq}, func(_ context.Context, m Message[payslip]) error {
+		calls.Add(1)
+		if m.Value.Net < 0 {
+			return errs.Invalid("net pay cannot be negative")
+		}
+		return nil
+	})
+	good := NewProducer[payslip](c, tp)
+	junk := NewProducer(c, tp, WithCodec(String()))
+	run(t, cons, good, junk)
+	_ = good.Send(context.Background(), "a", payslip{"a", -5})
+	_ = junk.Send(context.Background(), "b", "this is not json")
+	_ = good.Send(context.Background(), "c", payslip{"c", 5})
+
+	waitFor(t, "two dead letters", func() bool { return len(dead.all()) == 2 })
+	time.Sleep(500 * time.Millisecond)
+	reasons := []string{dead.all()[0].Properties[PropDeadReason], dead.all()[1].Properties[PropDeadReason]}
+	joined := strings.Join(reasons, " | ")
+	if !strings.Contains(joined, "net pay cannot be negative") || !strings.Contains(joined, "not valid JSON") {
+		t.Errorf("reasons = %s", joined)
+	}
+	if calls.Load() != 2 {
+		t.Errorf("handler calls = %d: the invalid message must not be retried and the junk one never reaches it", calls.Load())
+	}
+}
+
+func TestIntegrationMaxRedeliveriesGoesToDLQ(t *testing.T) {
+	c := client(t)
+	tp := topic("broken")
+	dlq := tp + "-dlq"
+	dead := deadLetterReader(t, c, dlq)
+	var calls atomic.Int32
+	cons := NewConsumer(c, ConsumerConfig{Topic: tp, Subscription: "s", DeadLetterTopic: dlq, MaxRedeliveries: 2,
+		NackMinDelay: 100 * time.Millisecond, NackMaxDelay: 200 * time.Millisecond},
+		func(context.Context, Message[string]) error {
+			calls.Add(1)
+			return errors.New("always fails")
+		}, WithConsumerCodec(String()))
+	prod := NewProducer(c, tp, WithCodec(String()))
+	run(t, cons, prod)
+	_ = prod.Send(context.Background(), "k", "doomed")
+	waitFor(t, "dead letter after retries", func() bool { return len(dead.all()) == 1 })
+	if calls.Load() != 3 || string(dead.all()[0].Value) != "doomed" {
+		t.Errorf("calls = %d, dead = %q", calls.Load(), dead.all()[0].Value)
+	}
+}
+
+type approved struct {
+	By string `json:"by"`
+}
+
+func (approved) EventName() string { return "payrun.approved" }
+
+func TestIntegrationEventsThroughMux(t *testing.T) {
+	c := client(t)
+	tp := topic("payroll-events")
+	mux := event.NewMux()
+	var got collector[string]
+	event.Handle(mux, func(ctx context.Context, e approved) error {
+		m, _ := event.MessageFrom(ctx)
+		got.add(e.By + "|" + m.ID + "|" + m.Key + "|" + m.Headers["tenant"])
+		return nil
+	})
+	cons := NewEventConsumer(c, ConsumerConfig{Topic: tp, Subscription: "notifier"}, mux)
+	pub := NewPublisher(c, tp)
+	run(t, cons, pub)
+
+	var p event.Publisher = pub
+	err := p.Publish(context.Background(),
+		event.Message{ID: "evt_1", Name: "payrun.approved", Key: "run_1", Time: time.Now(), Headers: map[string]string{"tenant": "acme"}, Data: []byte(`{"by":"ada"}`)},
+		event.Message{ID: "evt_2", Name: "payrun.ignored", Key: "run_1", Time: time.Now(), Data: []byte(`{}`)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "event", func() bool { return len(got.all()) == 1 })
+	if got.all()[0] != "ada|evt_1|run_1|acme" {
+		t.Errorf("event = %s", got.all()[0])
+	}
+}
+
+func TestIntegrationPerKeyOrderWithConcurrency(t *testing.T) {
+	c := client(t)
+	tp := topic("ordered")
+	var mu sync.Mutex
+	seen := map[string][]int{}
+	var total atomic.Int32
+	cons := NewConsumer(c, ConsumerConfig{Topic: tp, Subscription: "s", Concurrency: 4}, func(_ context.Context, m Message[int]) error {
+		time.Sleep(time.Millisecond)
+		mu.Lock()
+		seen[m.Key] = append(seen[m.Key], m.Value)
+		mu.Unlock()
+		total.Add(1)
+		return nil
+	})
+	prod := NewProducer[int](c, tp)
+	run(t, cons, prod)
+	for i := range 100 {
+		if err := prod.Send(context.Background(), fmt.Sprintf("emp_%d", i%5), i); err != nil {
+			t.Fatal(err)
+		}
+	}
+	waitFor(t, "100 messages", func() bool { return total.Load() == 100 })
+	mu.Lock()
+	defer mu.Unlock()
+	for k, vs := range seen {
+		for i := 1; i < len(vs); i++ {
+			if vs[i] < vs[i-1] {
+				t.Fatalf("key %s out of order: %v", k, vs)
+			}
+		}
+	}
+}
+
+func TestIntegrationStopWaitsForInFlight(t *testing.T) {
+	c := client(t)
+	tp := topic("slow")
+	started := make(chan struct{})
+	var finished atomic.Bool
+	cons := NewConsumer(c, ConsumerConfig{Topic: tp, Subscription: "s"}, func(context.Context, Message[string]) error {
+		close(started)
+		time.Sleep(300 * time.Millisecond)
+		finished.Store(true)
+		return nil
+	}, WithConsumerCodec(String()))
+	prod := NewProducer(c, tp, WithCodec(String()))
+	if err := cons.Start(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	run(t, prod)
+	_ = prod.Send(context.Background(), "k", "x")
+	<-started
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := cons.Stop(ctx); err != nil || !finished.Load() {
+		t.Errorf("Stop returned before the handler finished: %v, finished=%v", err, finished.Load())
+	}
+}
