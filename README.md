@@ -7,6 +7,7 @@
 | Module | Package | What it gives you |
 | --- | --- | --- |
 | `github.com/gokoda/plug/pg` | `pg` | Postgres pool, transactions in the context, migrations, advisory locks, errors mapped to `errs` kinds |
+| `github.com/gokoda/plug/redis` | `redis` | Redis client behind a `Store` interface, typed cache with `GetOrLoad`, idempotency keys, and the `memredis` fake |
 | `github.com/gokoda/plug/telemetry` | `telemetry` | OpenTelemetry setup: OTLP export of traces and metrics, W3C propagation, trace IDs in logs |
 | `github.com/gokoda/plug/http-server` | `httpserver` | HTTP API on `net/http`: error-returning handlers, JSON errors, request IDs, access log, `/healthz` and `/readyz` |
 | `github.com/gokoda/plug/pulsar` | `pulsar` | Typed producers and consumers, codecs, dead-lettering, a `core/event.Publisher`, and the `membus` in-memory fake |
