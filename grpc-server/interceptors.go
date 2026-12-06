@@ -31,9 +31,11 @@ func (s *Server) builtinUnary() []grpc.UnaryServerInterceptor {
 	return []grpc.UnaryServerInterceptor{
 		func(ctx context.Context, req any, info *grpc.UnaryServerInfo, h grpc.UnaryHandler) (any, error) {
 			ctx = s.incoming(ctx)
+			ctx, span := startSpan(ctx, info.FullMethod)
 			start := time.Now()
 			resp, err := h(ctx, req)
 			s.logCall(ctx, info.FullMethod, err, start)
+			endSpan(ctx, span, info.FullMethod, err, start)
 			return resp, err
 		},
 		func(ctx context.Context, req any, _ *grpc.UnaryServerInfo, h grpc.UnaryHandler) (any, error) {
@@ -61,9 +63,11 @@ func (s *Server) builtinStream() []grpc.StreamServerInterceptor {
 	return []grpc.StreamServerInterceptor{
 		func(srv any, ss grpc.ServerStream, info *grpc.StreamServerInfo, h grpc.StreamHandler) error {
 			ctx := s.incoming(ss.Context())
+			ctx, span := startSpan(ctx, info.FullMethod)
 			start := time.Now()
 			err := h(srv, &stream{ServerStream: ss, ctx: ctx})
 			s.logCall(ctx, info.FullMethod, err, start)
+			endSpan(ctx, span, info.FullMethod, err, start)
 			return err
 		},
 		func(srv any, ss grpc.ServerStream, _ *grpc.StreamServerInfo, h grpc.StreamHandler) error {
