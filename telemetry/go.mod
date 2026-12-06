@@ -3,7 +3,7 @@ module github.com/gokoda/plug/telemetry
 go 1.26.5
 
 require (
-	github.com/gokoda/core v0.0.0-20261206132352-990e94a360d1
+	github.com/gokoda/core v0.0.0-20261206170652-163e42eccc72
 	go.opentelemetry.io/otel v1.48.0
 	go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetricgrpc v1.48.0
 	go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracegrpc v1.48.0
