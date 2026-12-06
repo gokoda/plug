@@ -47,6 +47,10 @@ type Config struct {
 	MaxBodyBytes      int64         `env:"MAX_BODY_BYTES" default:"1048576"` // request bodies above this are rejected
 	TLSCertFile       string        `env:"TLS_CERT_FILE"`                    // serve TLS when both files are set
 	TLSKeyFile        string        `env:"TLS_KEY_FILE"`
+	// CORSOrigins turns on CORS for these browser origins ("*" for any);
+	// see CORS for finer control.
+	CORSOrigins     []string `env:"CORS_ORIGINS"`
+	CORSCredentials bool     `env:"CORS_CREDENTIALS"` // allow cookies from those origins
 }
 
 func (c Config) withDefaults() Config {
@@ -133,6 +137,9 @@ func (s *Server) Handler() http.Handler {
 	var h http.Handler = jsonNotFound(s.mux)
 	for i := len(s.middleware) - 1; i >= 0; i-- {
 		h = s.middleware[i](h)
+	}
+	if len(s.cfg.CORSOrigins) > 0 {
+		h = CORS(CORSConfig{Origins: s.cfg.CORSOrigins, Credentials: s.cfg.CORSCredentials})(h)
 	}
 	h = limitBody(h, s.cfg.MaxBodyBytes)
 	h = recoverer(h)
