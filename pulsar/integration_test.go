@@ -6,6 +6,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/gokoda/core/ddd"
+	"github.com/gokoda/core/gokoda"
 	"io"
 	"net/http"
 	"os"
@@ -444,5 +446,80 @@ func TestIntegrationSchemaRegistry(t *testing.T) {
 	if err := broken.Start(context.Background()); err == nil {
 		_ = broken.Stop(context.Background())
 		t.Error("an incompatible schema should be rejected by the broker")
+	}
+}
+
+type moduleEvent struct {
+	Text string `json:"text"`
+}
+
+func (moduleEvent) EventName() string { return "module.tested" }
+
+// recorder is a use case the handlers depend on; it is built automatically.
+type recorder struct{ got chan string }
+
+func (r *recorder) record(s string) { r.got <- s }
+
+type moduleHandlers struct {
+	Recorder *recorder
+}
+
+func (h *moduleHandlers) Register(m *event.Mux) {
+	event.Handle(m, func(_ context.Context, e moduleEvent) error {
+		h.Recorder.record(e.Text)
+		return nil
+	})
+}
+
+type sender struct {
+	Events event.Publisher
+	ready  chan struct{}
+}
+
+func (s *sender) Name() string                { return "sender" }
+func (s *sender) Start(context.Context) error { close(s.ready); return nil }
+func (s *sender) Stop(context.Context) error  { return nil }
+
+func TestIntegrationModule(t *testing.T) {
+	t.Setenv("PULSAR_URL", brokerURL)
+	t.Setenv("LOG_LEVEL", "warn")
+	tp := topic("module")
+	rec := &recorder{got: make(chan string, 1)}
+	snd := &sender{ready: make(chan struct{})}
+	svc := gokoda.New("payroll").
+		Modules(Module(
+			WithPublisher(tp),
+			WithEventConsumer(ConsumerConfig{Topic: tp, Subscription: "self"}, &moduleHandlers{}),
+		)).
+		Bind(func(b *gokoda.Binder) {
+			gokoda.Supply(b, rec)
+			b.Use(snd)
+		})
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- svc.Run(ctx) }()
+	select {
+	case <-snd.ready:
+	case err := <-done:
+		t.Fatalf("service stopped: %v", err)
+	case <-time.After(time.Minute):
+		t.Fatal("service did not start")
+	}
+	msgs, _ := event.Marshal(ddd.Envelope{ID: "evt_1", Event: moduleEvent{Text: "hi"}, Name: "module.tested", AggregateID: "agg_1", OccurredAt: time.Now()})
+	if err := snd.Events.Publish(ctx, msgs...); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case got := <-rec.got:
+		if got != "hi" {
+			t.Errorf("handled %q", got)
+		}
+	case <-time.After(30 * time.Second):
+		t.Fatal("the handler never received the event")
+	}
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatal(err)
 	}
 }
