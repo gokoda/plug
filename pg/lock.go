@@ -27,7 +27,8 @@ func lockID(key string) int64 {
 //	defer release()
 //
 // is always correct. If unlocking fails, the connection is closed, which
-// releases the lock on the server.
+// releases the lock on the server. A lock that is never released keeps its
+// connection borrowed, so Stop waits for it until Stop's deadline.
 func (db *DB) TryLock(ctx context.Context, key string) (release func(), ok bool, err error) {
 	noop := func() {}
 	conn, err := db.pool.Acquire(ctx)
