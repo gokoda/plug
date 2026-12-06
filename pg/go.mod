@@ -3,7 +3,7 @@ module github.com/gokoda/plug/pg
 go 1.26.5
 
 require (
-	github.com/gokoda/core v0.0.0-20261206094925-ddbfcce8ced5
+	github.com/gokoda/core v0.0.0-20261206132352-990e94a360d1
 	github.com/jackc/pgx/v5 v5.13.0
 	github.com/pressly/goose/v3 v3.30.2
 	github.com/testcontainers/testcontainers-go v0.45.0

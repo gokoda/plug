@@ -4,7 +4,7 @@ go 1.26.5
 
 require (
 	github.com/apache/pulsar-client-go v0.21.0
-	github.com/gokoda/core v0.0.0-20261206103342-f84505088d17
+	github.com/gokoda/core v0.0.0-20261206132352-990e94a360d1
 	github.com/testcontainers/testcontainers-go v0.45.0
 	google.golang.org/protobuf v1.36.12
 )
@@ -39,6 +39,7 @@ require (
 	github.com/go-ole/go-ole v1.3.0 // indirect
 	github.com/go-viper/mapstructure/v2 v2.4.0 // indirect
 	github.com/gogo/protobuf v1.3.2 // indirect
+	github.com/gokoda/ids v0.0.0-20261206102215-d51cff50edc8 // indirect
 	github.com/golang-jwt/jwt/v5 v5.2.2 // indirect
 	github.com/google/gofuzz v1.2.0 // indirect
 	github.com/google/shlex v0.0.0-20191202100458-e7afc7fbc510 // indirect
