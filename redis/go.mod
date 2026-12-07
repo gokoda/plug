@@ -3,7 +3,7 @@ module github.com/gokoda/plug/redis
 go 1.26.5
 
 require (
-	github.com/gokoda/core v0.1.0
+	github.com/gokoda/core v0.3.0
 	github.com/redis/go-redis/v9 v9.24.1
 	github.com/testcontainers/testcontainers-go v0.45.0
 	go.opentelemetry.io/otel v1.48.0

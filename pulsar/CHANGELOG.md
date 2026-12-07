@@ -2,6 +2,12 @@
 
 All notable changes to `github.com/gokoda/plug/pulsar`. Versions follow [semantic versioning](https://semver.org); before v1, a minor version may change the API.
 
+## Unreleased
+
+### Changed
+
+- Requires core v0.3.0 (was v0.1.0); no API change.
+
 ## v0.2.2 (2026-12-07)
 
 ### Fixed

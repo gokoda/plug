@@ -4,7 +4,7 @@ go 1.26.5
 
 require (
 	github.com/elastic/go-elasticsearch/v8 v8.19.7
-	github.com/gokoda/core v0.1.0
+	github.com/gokoda/core v0.3.0
 	github.com/testcontainers/testcontainers-go v0.45.0
 	go.opentelemetry.io/otel v1.48.0
 )
