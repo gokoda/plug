@@ -31,7 +31,7 @@ The Gokoda adapters depend only on the OpenTelemetry API, so they report as soon
 
 ## Configuration
 
-`ENDPOINT` (empty: propagate only, export nothing), `INSECURE`, `SAMPLE_RATIO` (1; callers' sampling decisions are followed), `METRIC_INTERVAL` (30s), `SERVICE_VERSION`, `ENVIRONMENT`.
+`ENDPOINT` (empty: propagate only, export nothing), `INSECURE`, `SAMPLE_RATIO` (1; callers' sampling decisions are followed), `METRIC_INTERVAL` (30s), `SERVICE_VERSION`, `ENVIRONMENT` (reported as `deployment.environment.name`; with `telemetry.Module` it defaults to the service's own `ENVIRONMENT`, so setting `ENVIRONMENT=prod` once labels the logs, banner and telemetry).
 
 ## License
 

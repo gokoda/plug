@@ -45,7 +45,8 @@ type Config struct {
 	MetricInterval time.Duration `env:"METRIC_INTERVAL" default:"30s"`
 	// Version is reported as service.version.
 	Version string `env:"SERVICE_VERSION"`
-	// Environment is reported as deployment.environment.name, such as "prod".
+	// Environment is reported as deployment.environment.name, such as
+	// "prod"; with Module it defaults to the service's ENVIRONMENT.
 	Environment string `env:"ENVIRONMENT"`
 }
 

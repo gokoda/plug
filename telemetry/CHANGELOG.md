@@ -2,6 +2,13 @@
 
 All notable changes to `github.com/gokoda/plug/telemetry`. Versions follow [semantic versioning](https://semver.org); before v1, a minor version may change the API.
 
+## Unreleased
+
+### Changed
+
+- `Module`: `OTEL_ENVIRONMENT` defaults to the service's `ENVIRONMENT` (core v0.5.0), so one setting labels logs, the banner and telemetry. An explicit `OTEL_ENVIRONMENT` still wins.
+- Requires core v0.5.0.
+
 ## v0.1.1 (2026-12-07)
 
 ### Changed

@@ -9,7 +9,7 @@ import (
 // Module sets up OpenTelemetry for a gokoda service from OTEL_ENDPOINT,
 // OTEL_INSECURE, OTEL_SAMPLE_RATIO, OTEL_ENVIRONMENT and the other Config
 // fields with the OTEL_ prefix, and adds trace and span IDs to the
-// service's logs. With no endpoint nothing is exported, but trace context
+// service's logs. OTEL_ENVIRONMENT defaults to the service's ENVIRONMENT. With no endpoint nothing is exported, but trace context
 // still flows between services.
 //
 // Add it first, so the providers are in place before other modules build
@@ -19,6 +19,9 @@ func Module() gokoda.Module {
 		var cfg Config
 		if err := b.Config("OTEL", &cfg); err != nil {
 			return err
+		}
+		if cfg.Environment == "" {
+			cfg.Environment = b.Environment()
 		}
 		t, err := Setup(context.Background(), b.Service(), cfg)
 		if err != nil {
