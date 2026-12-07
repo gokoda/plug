@@ -42,3 +42,18 @@ func TestNegativePartitions(t *testing.T) {
 		t.Error("negative partitions accepted")
 	}
 }
+
+func TestOpenChecksTopicSettings(t *testing.T) {
+	for name, cfg := range map[string]Config{
+		"broker port":            {CreateTopics: true, AdminURL: "http://localhost:6650"},
+		"pulsar scheme":          {CreateTopics: true, AdminURL: "pulsar://localhost:8080"},
+		"tenants without topics": {CreateTenants: true},
+	} {
+		if _, err := Open(t.Context(), cfg, quiet); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+	if _, err := Open(t.Context(), Config{CreateTopics: true, CreateTenants: true}, quiet); err != nil {
+		t.Errorf("defaults rejected: %v", err)
+	}
+}

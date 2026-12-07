@@ -594,4 +594,31 @@ func TestIntegrationCreateTopics(t *testing.T) {
 	if err := c.CreateTopic(ctx, missing); err != nil {
 		t.Errorf("creating an existing topic: %v", err)
 	}
+
+	// A missing tenant is an error naming the fix, unless CreateTenants.
+	tenant := fmt.Sprintf("tenant-%d", topicN.Add(1))
+	err = c.CreateTopic(ctx, "persistent://"+tenant+"/ns/t")
+	if err == nil || !strings.Contains(err.Error(), "create the tenant "+tenant+", or set CREATE_TENANTS") {
+		t.Errorf("missing tenant: %v", err)
+	}
+	ct, err := Open(ctx, Config{URL: brokerURL, AdminURL: adminURL, CreateTopics: true, CreateTenants: true}, quiet)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ct.Stop(ctx)
+	pt := NewPublisher(ct, "persistent://"+tenant+"/ns/events")
+	run(t, pt)
+	if err := pt.Publish(ctx, event.Message{ID: "e2", Name: "x", Data: []byte("{}")}); err != nil {
+		t.Fatal(err)
+	}
+
+	// An admin URL that answers but isn't the admin API gets a hint.
+	wrong, err := Open(ctx, Config{URL: brokerURL, AdminURL: "http://" + strings.TrimPrefix(brokerURL, "pulsar://"), CreateTopics: true}, quiet)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer wrong.Stop(ctx)
+	if err := wrong.CreateTopic(ctx, "persistent://"+ns+"/hint"); err == nil || !strings.Contains(err.Error(), "Pulsar's web service, usually port 8080") {
+		t.Errorf("wrong admin URL: %v", err)
+	}
 }

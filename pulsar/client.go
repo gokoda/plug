@@ -49,6 +49,10 @@ type Config struct {
 	// For clusters that disable automatic topic creation. The token needs
 	// permission to create topics (and namespaces, if they may be missing).
 	CreateTopics bool `env:"CREATE_TOPICS"`
+	// CreateTenants, with CreateTopics, also creates a missing tenant,
+	// allowed on every cluster. Creating tenants needs a superuser, so this
+	// is for local and test clusters.
+	CreateTenants bool `env:"CREATE_TENANTS"`
 	// TopicPartitions is the partition count of created topics (default 0:
 	// a non-partitioned topic).
 	TopicPartitions int `env:"TOPIC_PARTITIONS"`
@@ -100,6 +104,14 @@ func Open(ctx context.Context, cfg Config, opts ...Option) (*Client, error) {
 	}
 	if cfg.TopicPartitions < 0 {
 		return nil, errs.Invalid("pulsar topic partitions must not be negative, got %d", cfg.TopicPartitions)
+	}
+	if cfg.CreateTenants && !cfg.CreateTopics {
+		return nil, errs.Invalid("pulsar: CREATE_TENANTS needs CREATE_TOPICS")
+	}
+	if cfg.CreateTopics || cfg.AdminURL != "" {
+		if err := cfg.checkAdminURL(); err != nil {
+			return nil, err
+		}
 	}
 	c := &Client{name: "pulsar", cfg: cfg, topics: &topicCreator{cfg: cfg}}
 	for _, o := range opts {

@@ -81,11 +81,14 @@ Topics must exist, unless the cluster creates them on first use. For a cluster t
 
 ```sh
 PULSAR_CREATE_TOPICS=true
-PULSAR_TOPIC_PARTITIONS=0          # default: non-partitioned
+PULSAR_TOPIC_PARTITIONS=0           # default: non-partitioned
 PULSAR_ADMIN_URL=http://broker:8080 # default: URL's host on 8080 (https and 8443 for pulsar+ssl://)
+PULSAR_CREATE_TENANTS=true          # local clusters only: also create a missing tenant
 ```
 
-When a producer, publisher or consumer gets `TopicNotFound`, the client creates the topic through the admin API (and its namespace, if that is missing too) and tries once more. Topics that exist are never touched, so there is no admin call on a normal start. Consumers also create their dead-letter topic when they start, since the client opens it later, when it can't recover. The tenant must already exist, and `TOKEN` needs permission to create topics (and namespaces).
+The admin URL is Pulsar's web service, not the broker port: `Open` rejects `pulsar://` and ports 6650/6651.
+
+When a producer, publisher or consumer gets `TopicNotFound`, the client creates the topic through the admin API (and its namespace, if that is missing too) and tries once more. Topics that exist are never touched, so there is no admin call on a normal start. Consumers also create their dead-letter topic when they start, since the client opens it later, when it can't recover. The tenant must already exist, unless `CREATE_TENANTS` is set: it creates a missing tenant allowed on every cluster, which needs a superuser token, so it suits local and test clusters, where tenants aren't set up by an operator. `TOKEN` needs permission to create topics (and namespaces).
 
 `client.CreateTopic(ctx, topic)` creates a topic on demand, whatever `CREATE_TOPICS` says.
 

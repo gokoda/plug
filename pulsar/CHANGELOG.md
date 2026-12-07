@@ -2,6 +2,17 @@
 
 All notable changes to `github.com/gokoda/plug/pulsar`. Versions follow [semantic versioning](https://semver.org); before v1, a minor version may change the API.
 
+## v0.2.1 (2026-12-07)
+
+### Added
+
+- `Config.CreateTenants` (`PULSAR_CREATE_TENANTS`): with `CreateTopics`, a missing tenant is created too, allowed on every cluster of the instance. It needs a superuser, so it is meant for local and test clusters. Off by default; `Open` rejects it without `CreateTopics`.
+
+### Fixed
+
+- A missing tenant now says how to fix it: create the tenant, or set `CREATE_TENANTS`.
+- `Open` rejects an admin URL that can't be the web service (not `http://` or `https://`, or the broker port 6650/6651), and admin calls that get no answer from the admin API suggest checking the admin URL, instead of a bare `EOF`.
+
 ## v0.2.0 (2026-12-07)
 
 Topic creation for clusters that don't create topics on first use.

@@ -3,6 +3,7 @@ package pulsar
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/url"
 	"strings"
@@ -44,13 +45,21 @@ func (c Config) adminURL() string {
 	return scheme + "://" + host + ":" + port
 }
 
+// checkAdminURL rejects an admin URL that can't be Pulsar's web service.
+func (c Config) checkAdminURL() error {
+	u, err := url.Parse(c.adminURL())
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return errs.Invalid("pulsar admin URL %q must be http:// or https:// with a host (Pulsar's web service, usually port 8080)", c.adminURL())
+	}
+	if p := u.Port(); p == "6650" || p == "6651" {
+		return errs.Invalid("pulsar admin URL %q uses the broker port %s; the admin API is on the web service port, usually 8080 (8443 for TLS)", c.adminURL(), p)
+	}
+	return nil
+}
+
 func (t *topicCreator) client() (pulsaradmin.Client, error) {
 	t.once.Do(func() {
 		u := t.cfg.adminURL()
-		if _, err := url.ParseRequestURI(u); err != nil {
-			t.err = errs.Invalid("pulsar admin URL %q is not a URL", u)
-			return
-		}
 		t.admin, t.err = pulsaradmin.NewClient(&pulsaradmin.Config{
 			WebServiceURL:         u,
 			Token:                 t.cfg.Token,
@@ -76,11 +85,9 @@ func (t *topicCreator) create(ctx context.Context, topic string) (created bool, 
 	}
 	err = admin.Topics().CreateWithContext(ctx, *name, t.cfg.TopicPartitions)
 	if adminCode(err) == http.StatusNotFound {
-		// The namespace is missing (a missing tenant fails below, naming it).
-		ns := name.GetTenant() + "/" + name.GetNamespace()
-		nerr := admin.Namespaces().CreateNamespaceWithContext(ctx, ns)
-		if nerr != nil && adminCode(nerr) != http.StatusConflict {
-			return false, errs.Wrap(nerr, errs.KindUnavailable, "cannot create the pulsar namespace %s for %s", ns, topic)
+		// The namespace is missing, and perhaps its tenant.
+		if err := t.createNamespace(ctx, admin, name); err != nil {
+			return false, errs.Wrap(err, errs.KindUnavailable, "cannot create the pulsar topic %s", topic)
 		}
 		err = admin.Topics().CreateWithContext(ctx, *name, t.cfg.TopicPartitions)
 	}
@@ -90,8 +97,49 @@ func (t *topicCreator) create(ctx context.Context, topic string) (created bool, 
 	case adminCode(err) == http.StatusConflict:
 		return false, nil
 	default:
-		return false, errs.Wrap(err, errs.KindUnavailable, "cannot create the pulsar topic %s", topic)
+		return false, errs.Wrap(t.hint(err), errs.KindUnavailable, "cannot create the pulsar topic %s", topic)
 	}
+}
+
+func (t *topicCreator) createNamespace(ctx context.Context, admin pulsaradmin.Client, name *utils.TopicName) error {
+	ns := name.GetTenant() + "/" + name.GetNamespace()
+	err := admin.Namespaces().CreateNamespaceWithContext(ctx, ns)
+	if adminCode(err) == http.StatusNotFound { // the tenant is missing
+		if !t.cfg.CreateTenants {
+			return errs.Wrap(err, errs.KindUnavailable,
+				"cannot create the pulsar namespace %s: create the tenant %s, or set CREATE_TENANTS", ns, name.GetTenant())
+		}
+		if err := t.createTenant(ctx, admin, name.GetTenant()); err != nil {
+			return err
+		}
+		err = admin.Namespaces().CreateNamespaceWithContext(ctx, ns)
+	}
+	if err != nil && adminCode(err) != http.StatusConflict {
+		return errs.Wrap(t.hint(err), errs.KindUnavailable, "cannot create the pulsar namespace %s", ns)
+	}
+	return nil
+}
+
+// createTenant creates a tenant allowed on every cluster of the instance.
+func (t *topicCreator) createTenant(ctx context.Context, admin pulsaradmin.Client, tenant string) error {
+	clusters, err := admin.Clusters().ListWithContext(ctx)
+	if err != nil {
+		return errs.Wrap(t.hint(err), errs.KindUnavailable, "cannot list the pulsar clusters for the tenant %s", tenant)
+	}
+	err = admin.Tenants().CreateWithContext(ctx, utils.TenantData{Name: tenant, AllowedClusters: clusters})
+	if err != nil && adminCode(err) != http.StatusConflict {
+		return errs.Wrap(t.hint(err), errs.KindUnavailable, "cannot create the pulsar tenant %s", tenant)
+	}
+	return nil
+}
+
+// hint explains errors that aren't answers from the admin API, which
+// usually means the admin URL points somewhere else.
+func (t *topicCreator) hint(err error) error {
+	if err == nil || adminCode(err) != 0 {
+		return err
+	}
+	return fmt.Errorf("%w (is the admin URL %s Pulsar's web service, usually port 8080?)", err, t.cfg.adminURL())
 }
 
 func adminCode(err error) int {
