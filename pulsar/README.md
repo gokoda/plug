@@ -59,6 +59,13 @@ Sends get a producer span and carry the trace context in message properties; han
 
 `NewPublisher` sends `core/event` messages (ID and name as the `event-id` / `event-name` properties, key as the Pulsar key), so the porm outbox relay publishes through Pulsar. `NewEventConsumer(client, cfg, mux)` dispatches them to a `core/event.Mux`.
 
+With [`plug/events`](../events), the service's catalog decides each event's topic and encoding, and the module follows it:
+
+- `WithPublisher` routes each message to its event's topic and opens every declared topic at start-up. The topic it's given is only the default for events the catalog doesn't route; `""` means there is none, so an unrouted event is an error.
+- `WithEventConsumer` decodes with the catalog, so handlers take the service's own types for another service's protobuf messages.
+
+Without the module, the same works with `pulsar.WithRouter(catalog)` and `event.NewMux(event.WithDecoder(catalog))`. Received messages carry their topic in `event.Message.Topic`.
+
 ## Testing without Pulsar
 
 ```go

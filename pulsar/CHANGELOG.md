@@ -2,6 +2,19 @@
 
 All notable changes to `github.com/gokoda/plug/pulsar`. Versions follow [semantic versioning](https://semver.org); before v1, a minor version may change the API.
 
+## Unreleased
+
+### Added
+
+- `WithRouter(r)`: the publisher sends each message to the topic an `event.Router` picks, such as the catalog of `github.com/gokoda/plug/events`, and opens all of the router's topics at start (when it lists them with `Topics()`).
+- `WithPublisher` uses the service's `event.Router`, and `WithEventConsumer` its `event.Decoder`, when they are provided.
+- `ToEvent` sets `event.Message.Topic` to the topic the message came from.
+
+### Changed
+
+- A publisher's default topic may be `""`: every message must then be routed, and one that isn't is an `errs.KindInvalid` error. Its component name is then `pulsar-publisher`.
+- Requires core v0.4.0.
+
 ## v0.2.3 (2026-12-07)
 
 ### Changed

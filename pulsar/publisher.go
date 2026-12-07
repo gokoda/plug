@@ -21,6 +21,19 @@ func WithTopicFunc(fn func(m event.Message) string) PublisherOption {
 	return func(p *Publisher) { p.topicFor = fn }
 }
 
+// WithRouter chooses the topic per message with r; messages it doesn't
+// route go to the default topic. A router that also lists its topics
+// (Topics() []string) gets a producer for each when the publisher starts,
+// so a missing topic fails start-up rather than the first publish.
+func WithRouter(r event.Router) PublisherOption {
+	return func(p *Publisher) {
+		p.topicFor = r.Route
+		if l, ok := r.(interface{ Topics() []string }); ok {
+			p.known = l.Topics()
+		}
+	}
+}
+
 // Publisher sends core/event messages to Pulsar: it is an event.Publisher,
 // so it plugs into porm's outbox relay. The message key, time and data
 // become the Pulsar key, event time and payload; the ID and name travel as
@@ -30,6 +43,7 @@ type Publisher struct {
 	c        *Client
 	topic    string
 	topicFor func(event.Message) string
+	known    []string // topics to open at Start, besides the default
 
 	mu        sync.Mutex
 	producers map[string]ap.Producer
@@ -37,7 +51,9 @@ type Publisher struct {
 
 var _ event.Publisher = (*Publisher)(nil)
 
-// NewPublisher returns a publisher that sends to topic.
+// NewPublisher returns a publisher that sends to topic, the default for
+// messages WithTopicFunc or WithRouter don't route; "" means every message
+// must be routed.
 func NewPublisher(c *Client, topic string, opts ...PublisherOption) *Publisher {
 	p := &Publisher{c: c, topic: topic, producers: map[string]ap.Producer{}}
 	for _, o := range opts {
@@ -47,12 +63,26 @@ func NewPublisher(c *Client, topic string, opts ...PublisherOption) *Publisher {
 }
 
 // Name returns the component name.
-func (p *Publisher) Name() string { return "pulsar-publisher:" + p.topic }
+func (p *Publisher) Name() string {
+	if p.topic == "" {
+		return "pulsar-publisher"
+	}
+	return "pulsar-publisher:" + p.topic
+}
 
-// Start creates the producer for the default topic.
+// Start creates the producers for the default topic and the router's
+// topics.
 func (p *Publisher) Start(ctx context.Context) error {
-	_, err := p.producer(ctx, p.topic)
-	return err
+	topics := p.known
+	if p.topic != "" {
+		topics = append([]string{p.topic}, topics...)
+	}
+	for _, t := range topics {
+		if _, err := p.producer(ctx, t); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // Stop closes every producer.
@@ -94,6 +124,9 @@ func (p *Publisher) Publish(ctx context.Context, msgs ...event.Message) error {
 				topic = t
 			}
 		}
+		if topic == "" {
+			return errs.Invalid("pulsar: no topic for event %s: route it, or give the publisher a default topic", m.Name)
+		}
 		props := maps.Clone(m.Headers)
 		if props == nil {
 			props = map[string]string{}
@@ -124,7 +157,7 @@ func ToEvent(m Message[[]byte]) event.Message {
 	if len(headers) == 0 {
 		headers = nil
 	}
-	return event.Message{ID: id, Name: name, Key: m.Key, Time: m.EventTime, Headers: headers, Data: m.Value}
+	return event.Message{ID: id, Name: name, Topic: m.Topic, Key: m.Key, Time: m.EventTime, Headers: headers, Data: m.Value}
 }
 
 // NewEventConsumer consumes messages sent by a Publisher and dispatches them

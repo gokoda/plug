@@ -11,6 +11,9 @@ import (
 	"time"
 
 	ap "github.com/apache/pulsar-client-go/pulsar"
+
+	"github.com/gokoda/core/errs"
+	"github.com/gokoda/core/event"
 )
 
 func TestAdminURL(t *testing.T) {
@@ -117,5 +120,32 @@ func TestCreateDoesNotRetryClientErrors(t *testing.T) {
 	}
 	if calls.Load() != 1 {
 		t.Errorf("calls = %d, want 1", calls.Load())
+	}
+}
+
+type namesRouter map[string]string
+
+func (r namesRouter) Route(m event.Message) string { return r[m.Name] }
+func (r namesRouter) Topics() []string {
+	var out []string
+	for _, t := range r {
+		out = append(out, t)
+	}
+	return out
+}
+
+func TestPublisherNeedsATopic(t *testing.T) {
+	c, err := Open(t.Context(), Config{}, quiet)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Stop(t.Context())
+	p := NewPublisher(c, "", WithRouter(namesRouter{"a.done": "persistent://t/ns/a"}))
+	if p.Name() != "pulsar-publisher" || len(p.known) != 1 {
+		t.Errorf("name %q, known %v", p.Name(), p.known)
+	}
+	err = p.Publish(t.Context(), event.Message{Name: "b.done"})
+	if !errs.Is(err, errs.KindInvalid) || !strings.Contains(err.Error(), "no topic for event b.done") {
+		t.Errorf("err = %v", err)
 	}
 }
