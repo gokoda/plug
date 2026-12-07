@@ -73,7 +73,21 @@ Depend on `interface{ Send(ctx context.Context, key string, v T) error }` in ser
 
 ## Configuration
 
-`URL` (`pulsar://localhost:6650`; `pulsar+ssl://` for TLS), `TOKEN` (JWT), `TLS_TRUST_CERTS_FILE`, `CONNECTION_TIMEOUT` (10s), `OPERATION_TIMEOUT` (30s). Topics must exist, or the cluster must allow automatic topic creation.
+`URL` (`pulsar://localhost:6650`; `pulsar+ssl://` for TLS), `TOKEN` (JWT), `TLS_TRUST_CERTS_FILE`, `CONNECTION_TIMEOUT` (10s), `OPERATION_TIMEOUT` (30s), and the topic creation settings below. With `pulsar.Module` they are `PULSAR_URL`, `PULSAR_TOKEN`, ….
+
+## Creating topics
+
+Topics must exist, unless the cluster creates them on first use. For a cluster that doesn't (it fails start-up with `TopicNotFound`), set `CREATE_TOPICS`:
+
+```sh
+PULSAR_CREATE_TOPICS=true
+PULSAR_TOPIC_PARTITIONS=0          # default: non-partitioned
+PULSAR_ADMIN_URL=http://broker:8080 # default: URL's host on 8080 (https and 8443 for pulsar+ssl://)
+```
+
+When a producer, publisher or consumer gets `TopicNotFound`, the client creates the topic through the admin API (and its namespace, if that is missing too) and tries once more. Topics that exist are never touched, so there is no admin call on a normal start. Consumers also create their dead-letter topic when they start, since the client opens it later, when it can't recover. The tenant must already exist, and `TOKEN` needs permission to create topics (and namespaces).
+
+`client.CreateTopic(ctx, topic)` creates a topic on demand, whatever `CREATE_TOPICS` says.
 
 ## License
 

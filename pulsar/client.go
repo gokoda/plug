@@ -42,6 +42,20 @@ type Config struct {
 	TLSTrustCertsFile string        `env:"TLS_TRUST_CERTS_FILE"`
 	ConnectionTimeout time.Duration `env:"CONNECTION_TIMEOUT" default:"10s"`
 	OperationTimeout  time.Duration `env:"OPERATION_TIMEOUT" default:"30s"`
+
+	// CreateTopics creates a topic through the admin API when a producer or
+	// consumer finds it missing (TopicNotFound), creating its namespace too
+	// if needed; consumers also create their dead-letter topic up front.
+	// For clusters that disable automatic topic creation. The token needs
+	// permission to create topics (and namespaces, if they may be missing).
+	CreateTopics bool `env:"CREATE_TOPICS"`
+	// TopicPartitions is the partition count of created topics (default 0:
+	// a non-partitioned topic).
+	TopicPartitions int `env:"TOPIC_PARTITIONS"`
+	// AdminURL is the broker's web service, for creating topics (default:
+	// URL's first host on port 8080 over http, or 8443 over https for
+	// pulsar+ssl://).
+	AdminURL string `env:"ADMIN_URL"`
 }
 
 func (c Config) withDefaults() Config {
@@ -70,9 +84,11 @@ func WithName(name string) Option { return func(c *Client) { c.name = name } }
 // Client is a connection to a Pulsar cluster, shared by producers and
 // consumers. Add it to the app before them so it closes after them.
 type Client struct {
-	c    ap.Client
-	log  *slog.Logger
-	name string
+	c      ap.Client
+	cfg    Config
+	topics *topicCreator
+	log    *slog.Logger
+	name   string
 }
 
 // Open creates a client. Like the underlying library it connects lazily:
@@ -82,7 +98,10 @@ func Open(ctx context.Context, cfg Config, opts ...Option) (*Client, error) {
 	if !strings.HasPrefix(cfg.URL, "pulsar://") && !strings.HasPrefix(cfg.URL, "pulsar+ssl://") {
 		return nil, errs.Invalid("pulsar URL %q must start with pulsar:// or pulsar+ssl://", cfg.URL)
 	}
-	c := &Client{name: "pulsar"}
+	if cfg.TopicPartitions < 0 {
+		return nil, errs.Invalid("pulsar topic partitions must not be negative, got %d", cfg.TopicPartitions)
+	}
+	c := &Client{name: "pulsar", cfg: cfg, topics: &topicCreator{cfg: cfg}}
 	for _, o := range opts {
 		o(c)
 	}

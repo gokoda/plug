@@ -50,8 +50,8 @@ func NewProducer[T any](c *Client, topic string, opts ...ProducerOption[T]) *Pro
 func (p *Producer[T]) Name() string { return "pulsar-producer:" + p.topic }
 
 // Start creates the producer on the broker.
-func (p *Producer[T]) Start(context.Context) error {
-	_, err := p.producer()
+func (p *Producer[T]) Start(ctx context.Context) error {
+	_, err := p.producerCtx(ctx)
 	return err
 }
 
@@ -67,7 +67,9 @@ func (p *Producer[T]) Stop(context.Context) error {
 	return nil
 }
 
-func (p *Producer[T]) producer() (ap.Producer, error) {
+func (p *Producer[T]) producer() (ap.Producer, error) { return p.producerCtx(context.Background()) }
+
+func (p *Producer[T]) producerCtx(ctx context.Context) (ap.Producer, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.p != nil {
@@ -77,7 +79,11 @@ func (p *Producer[T]) producer() (ap.Producer, error) {
 	if p.native != nil {
 		p.native(&o)
 	}
-	prod, err := p.c.c.CreateProducer(o)
+	var prod ap.Producer
+	err := p.c.withTopics(ctx, []string{p.topic}, func() (err error) {
+		prod, err = p.c.c.CreateProducer(o)
+		return err
+	})
 	if err != nil {
 		return nil, errs.Wrap(err, errs.KindUnavailable, "cannot create a producer for %s", p.topic)
 	}

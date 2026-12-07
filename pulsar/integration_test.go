@@ -523,3 +523,75 @@ func TestIntegrationModule(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// noAutoTopics makes a namespace whose broker won't create topics on first
+// use, like a production cluster.
+func noAutoTopics(t *testing.T) string {
+	t.Helper()
+	ns := fmt.Sprintf("public/manual-%d", topicN.Add(1))
+	do := func(method, path, body string) {
+		req, _ := http.NewRequest(method, adminURL+"/admin/v2/namespaces/"+ns+path, strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		res.Body.Close()
+		if res.StatusCode >= 300 {
+			t.Fatalf("%s %s: %s", method, path, res.Status)
+		}
+	}
+	do(http.MethodPut, "", "")
+	do(http.MethodPost, "/autoTopicCreation", `{"allowAutoTopicCreation": false}`)
+	return ns
+}
+
+func TestIntegrationCreateTopics(t *testing.T) {
+	ctx := context.Background()
+	ns := noAutoTopics(t)
+	open := func(create bool) *Client {
+		c, err := Open(ctx, Config{URL: brokerURL, AdminURL: adminURL, CreateTopics: create}, quiet)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = c.Stop(ctx) })
+		return c
+	}
+
+	off := NewPublisher(open(false), "persistent://"+ns+"/off")
+	if err := off.Start(ctx); err == nil || !isTopicNotFound(err) {
+		t.Fatalf("without CreateTopics: %v, want TopicNotFound", err)
+	}
+
+	c := open(true)
+	tp := "persistent://" + ns + "/events"
+	got := &collector[string]{}
+	cons := NewConsumer(c, ConsumerConfig{Topic: tp, Subscription: "s"}, func(_ context.Context, m Message[string]) error {
+		got.add(m.Value)
+		return nil
+	}, WithConsumerCodec(String()))
+	prod := NewProducer(c, tp, WithCodec(String()))
+	pub := NewPublisher(c, "persistent://"+ns+"/published")
+	run(t, cons, prod, pub)
+	if err := prod.Send(ctx, "k", "hello"); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the message", func() bool { return len(got.all()) == 1 })
+	if err := pub.Publish(ctx, event.Message{ID: "e1", Name: "x", Data: []byte("{}")}); err != nil {
+		t.Fatal(err)
+	}
+	// The dead-letter topic was made up front.
+	res, err := http.Get(adminURL + "/admin/v2/persistent/" + ns + "/events-s-DLQ/stats")
+	if err != nil || res.StatusCode != 200 {
+		t.Errorf("dead-letter topic: %v %v", res.Status, err)
+	}
+
+	// A missing namespace is created too.
+	missing := fmt.Sprintf("persistent://public/made-%d/t", topicN.Add(1))
+	if err := c.CreateTopic(ctx, missing); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.CreateTopic(ctx, missing); err != nil {
+		t.Errorf("creating an existing topic: %v", err)
+	}
+}

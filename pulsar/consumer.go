@@ -195,7 +195,18 @@ func (cs *Consumer[T]) Start(ctx context.Context) error {
 	if cs.native != nil {
 		cs.native(&o)
 	}
-	consumer, err := cs.c.c.Subscribe(o)
+	if cs.c.cfg.CreateTopics {
+		// The client creates the dead-letter producer inside its own
+		// redelivery loop, where a missing topic can't be caught.
+		if err := cs.c.createTopics(ctx, cs.cfg.DeadLetterTopic); err != nil {
+			return err
+		}
+	}
+	var consumer ap.Consumer
+	err = cs.c.withTopics(ctx, cs.cfg.Topics, func() (err error) {
+		consumer, err = cs.c.c.Subscribe(o)
+		return err
+	})
 	if err != nil {
 		return errs.Wrap(err, errs.KindUnavailable, "cannot subscribe %s to %v", cs.cfg.Subscription, cs.cfg.Topics)
 	}

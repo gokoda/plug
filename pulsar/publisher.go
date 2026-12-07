@@ -50,8 +50,8 @@ func NewPublisher(c *Client, topic string, opts ...PublisherOption) *Publisher {
 func (p *Publisher) Name() string { return "pulsar-publisher:" + p.topic }
 
 // Start creates the producer for the default topic.
-func (p *Publisher) Start(context.Context) error {
-	_, err := p.producer(p.topic)
+func (p *Publisher) Start(ctx context.Context) error {
+	_, err := p.producer(ctx, p.topic)
 	return err
 }
 
@@ -67,13 +67,17 @@ func (p *Publisher) Stop(context.Context) error {
 	return nil
 }
 
-func (p *Publisher) producer(topic string) (ap.Producer, error) {
+func (p *Publisher) producer(ctx context.Context, topic string) (ap.Producer, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if prod, ok := p.producers[topic]; ok {
 		return prod, nil
 	}
-	prod, err := p.c.c.CreateProducer(ap.ProducerOptions{Topic: topic, DisableBatching: true})
+	var prod ap.Producer
+	err := p.c.withTopics(ctx, []string{topic}, func() (err error) {
+		prod, err = p.c.c.CreateProducer(ap.ProducerOptions{Topic: topic, DisableBatching: true})
+		return err
+	})
 	if err != nil {
 		return nil, errs.Wrap(err, errs.KindUnavailable, "cannot create a producer for %s", topic)
 	}
@@ -95,7 +99,7 @@ func (p *Publisher) Publish(ctx context.Context, msgs ...event.Message) error {
 			props = map[string]string{}
 		}
 		props[PropEventID], props[PropEventName] = m.ID, m.Name
-		get := func() (ap.Producer, error) { return p.producer(topic) }
+		get := func() (ap.Producer, error) { return p.producer(ctx, topic) }
 		if err := send(ctx, get, topic, m.Key, m.Data, props, m.Time, time.Time{}); err != nil {
 			return err
 		}
