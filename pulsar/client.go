@@ -113,13 +113,14 @@ func Open(ctx context.Context, cfg Config, opts ...Option) (*Client, error) {
 			return nil, err
 		}
 	}
-	c := &Client{name: "pulsar", cfg: cfg, topics: &topicCreator{cfg: cfg}}
+	c := &Client{name: "pulsar", cfg: cfg, topics: newTopicCreator(cfg)}
 	for _, o := range opts {
 		o(c)
 	}
 	if c.log == nil {
 		c.log = log.FromContext(ctx)
 	}
+	c.topics.log = c.log
 	o := ap.ClientOptions{
 		URL:                   cfg.URL,
 		ConnectionTimeout:     cfg.ConnectionTimeout,

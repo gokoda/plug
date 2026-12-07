@@ -4,10 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"strings"
 	"sync"
+	"time"
 
 	ap "github.com/apache/pulsar-client-go/pulsar"
 	"github.com/apache/pulsar-client-go/pulsaradmin"
@@ -21,10 +23,18 @@ import (
 // admin API when CreateTopics is on.
 type topicCreator struct {
 	cfg Config
+	// retryFor bounds how long a call the server failed with 5xx is
+	// retried, starting retryMin apart and doubling up to retryMax.
+	retryFor, retryMin, retryMax time.Duration
+	log                          *slog.Logger
 
 	once  sync.Once
 	admin pulsaradmin.Client
 	err   error
+}
+
+func newTopicCreator(cfg Config) *topicCreator {
+	return &topicCreator{cfg: cfg, retryFor: time.Minute, retryMin: 500 * time.Millisecond, retryMax: 5 * time.Second}
 }
 
 // adminURL is AdminURL, or the broker's web service derived from URL:
@@ -83,13 +93,13 @@ func (t *topicCreator) create(ctx context.Context, topic string) (created bool, 
 	if err != nil {
 		return false, errs.Invalid("pulsar topic %q: %v", topic, err)
 	}
-	err = admin.Topics().CreateWithContext(ctx, *name, t.cfg.TopicPartitions)
+	err = t.retry(ctx, func() error { return admin.Topics().CreateWithContext(ctx, *name, t.cfg.TopicPartitions) })
 	if adminCode(err) == http.StatusNotFound {
 		// The namespace is missing, and perhaps its tenant.
 		if err := t.createNamespace(ctx, admin, name); err != nil {
 			return false, errs.Wrap(err, errs.KindUnavailable, "cannot create the pulsar topic %s", topic)
 		}
-		err = admin.Topics().CreateWithContext(ctx, *name, t.cfg.TopicPartitions)
+		err = t.retry(ctx, func() error { return admin.Topics().CreateWithContext(ctx, *name, t.cfg.TopicPartitions) })
 	}
 	switch {
 	case err == nil:
@@ -103,7 +113,7 @@ func (t *topicCreator) create(ctx context.Context, topic string) (created bool, 
 
 func (t *topicCreator) createNamespace(ctx context.Context, admin pulsaradmin.Client, name *utils.TopicName) error {
 	ns := name.GetTenant() + "/" + name.GetNamespace()
-	err := admin.Namespaces().CreateNamespaceWithContext(ctx, ns)
+	err := t.retry(ctx, func() error { return admin.Namespaces().CreateNamespaceWithContext(ctx, ns) })
 	if adminCode(err) == http.StatusNotFound { // the tenant is missing
 		if !t.cfg.CreateTenants {
 			return errs.Wrap(err, errs.KindUnavailable,
@@ -112,7 +122,7 @@ func (t *topicCreator) createNamespace(ctx context.Context, admin pulsaradmin.Cl
 		if err := t.createTenant(ctx, admin, name.GetTenant()); err != nil {
 			return err
 		}
-		err = admin.Namespaces().CreateNamespaceWithContext(ctx, ns)
+		err = t.retry(ctx, func() error { return admin.Namespaces().CreateNamespaceWithContext(ctx, ns) })
 	}
 	if err != nil && adminCode(err) != http.StatusConflict {
 		return errs.Wrap(t.hint(err), errs.KindUnavailable, "cannot create the pulsar namespace %s", ns)
@@ -122,11 +132,17 @@ func (t *topicCreator) createNamespace(ctx context.Context, admin pulsaradmin.Cl
 
 // createTenant creates a tenant allowed on every cluster of the instance.
 func (t *topicCreator) createTenant(ctx context.Context, admin pulsaradmin.Client, tenant string) error {
-	clusters, err := admin.Clusters().ListWithContext(ctx)
+	var clusters []string
+	err := t.retry(ctx, func() (err error) {
+		clusters, err = admin.Clusters().ListWithContext(ctx)
+		return err
+	})
 	if err != nil {
 		return errs.Wrap(t.hint(err), errs.KindUnavailable, "cannot list the pulsar clusters for the tenant %s", tenant)
 	}
-	err = admin.Tenants().CreateWithContext(ctx, utils.TenantData{Name: tenant, AllowedClusters: clusters})
+	err = t.retry(ctx, func() error {
+		return admin.Tenants().CreateWithContext(ctx, utils.TenantData{Name: tenant, AllowedClusters: clusters})
+	})
 	if err != nil && adminCode(err) != http.StatusConflict {
 		return errs.Wrap(t.hint(err), errs.KindUnavailable, "cannot create the pulsar tenant %s", tenant)
 	}
@@ -140,6 +156,29 @@ func (t *topicCreator) hint(err error) error {
 		return err
 	}
 	return fmt.Errorf("%w (is the admin URL %s Pulsar's web service, usually port 8080?)", err, t.cfg.adminURL())
+}
+
+// retry runs call again while the server answers 5xx, as a broker that is
+// still starting does (a load-balancer leader election that hasn't
+// finished, for one), for up to retryFor. Other errors return at once.
+func (t *topicCreator) retry(ctx context.Context, call func() error) error {
+	deadline := time.Now().Add(t.retryFor)
+	wait := t.retryMin
+	for {
+		err := call()
+		if adminCode(err) < 500 || time.Now().Add(wait).After(deadline) {
+			return err
+		}
+		if t.log != nil {
+			t.log.Warn("pulsar admin not ready, retrying", "err", err, "in", wait)
+		}
+		select {
+		case <-ctx.Done():
+			return errors.Join(err, ctx.Err())
+		case <-time.After(wait):
+		}
+		wait = min(wait*2, t.retryMax)
+	}
 }
 
 func adminCode(err error) int {

@@ -2,6 +2,12 @@
 
 All notable changes to `github.com/gokoda/plug/pulsar`. Versions follow [semantic versioning](https://semver.org); before v1, a minor version may change the API.
 
+## v0.2.2 (2026-12-07)
+
+### Fixed
+
+- Topic, namespace and tenant creation retries admin calls that fail with a 5xx error, for up to a minute (0.5s apart, doubling to 5s, each logged as a warning), so a broker that is still starting, such as one whose load-balancer leader election hasn't finished, no longer fails start-up. 4xx errors and unreachable admin URLs still fail at once.
+
 ## v0.2.1 (2026-12-07)
 
 ### Added

@@ -90,6 +90,8 @@ The admin URL is Pulsar's web service, not the broker port: `Open` rejects `puls
 
 When a producer, publisher or consumer gets `TopicNotFound`, the client creates the topic through the admin API (and its namespace, if that is missing too) and tries once more. Topics that exist are never touched, so there is no admin call on a normal start. Consumers also create their dead-letter topic when they start, since the client opens it later, when it can't recover. The tenant must already exist, unless `CREATE_TENANTS` is set: it creates a missing tenant allowed on every cluster, which needs a superuser token, so it suits local and test clusters, where tenants aren't set up by an operator. `TOKEN` needs permission to create topics (and namespaces).
 
+Admin calls the broker fails with a 5xx error are retried for up to a minute (from 0.5s apart, doubling to 5s, logged as warnings), so a broker that is still starting, with its load-balancer leader not yet elected, doesn't fail the service. Other errors, such as a 4xx or a wrong admin URL, fail at once. A broker that is still starting is better handled by waiting for it, though: with compose, give Pulsar a `bin/pulsar-admin brokers healthcheck` healthcheck and `depends_on: { pulsar: { condition: service_healthy } }`.
+
 `client.CreateTopic(ctx, topic)` creates a topic on demand, whatever `CREATE_TOPICS` says.
 
 ## License

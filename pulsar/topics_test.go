@@ -3,7 +3,12 @@ package pulsar
 import (
 	"errors"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	ap "github.com/apache/pulsar-client-go/pulsar"
 )
@@ -55,5 +60,62 @@ func TestOpenChecksTopicSettings(t *testing.T) {
 	}
 	if _, err := Open(t.Context(), Config{CreateTopics: true, CreateTenants: true}, quiet); err != nil {
 		t.Errorf("defaults rejected: %v", err)
+	}
+}
+
+// fakeAdmin answers topic creation with 500 until fails reaches zero.
+func fakeAdmin(t *testing.T, fails int32, status int) (*topicCreator, *atomic.Int32) {
+	var calls atomic.Int32
+	left := atomic.Int32{}
+	left.Store(fails)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		if r.Method != http.MethodPut || !strings.HasPrefix(r.URL.Path, "/admin/v2/persistent/t/ns/x") {
+			http.Error(w, "unexpected "+r.Method+" "+r.URL.Path, http.StatusTeapot)
+			return
+		}
+		if left.Add(-1) >= 0 {
+			w.WriteHeader(status)
+			_, _ = w.Write([]byte(`{"reason":"Leader election on path /loadbalance/leader did not complete"}`))
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	t.Cleanup(srv.Close)
+	tc := newTopicCreator(Config{AdminURL: srv.URL})
+	tc.retryFor, tc.retryMin, tc.retryMax = 2*time.Second, time.Millisecond, 5*time.Millisecond
+	return tc, &calls
+}
+
+func TestCreateRetriesServerErrors(t *testing.T) {
+	tc, calls := fakeAdmin(t, 3, http.StatusInternalServerError)
+	if created, err := tc.create(t.Context(), "persistent://t/ns/x"); err != nil || !created {
+		t.Fatalf("create = %v, %v", created, err)
+	}
+	if calls.Load() != 4 {
+		t.Errorf("calls = %d, want 3 failures and a success", calls.Load())
+	}
+}
+
+func TestCreateGivesUpAfterRetryFor(t *testing.T) {
+	tc, _ := fakeAdmin(t, 1<<30, http.StatusServiceUnavailable)
+	tc.retryFor = 50 * time.Millisecond
+	start := time.Now()
+	_, err := tc.create(t.Context(), "persistent://t/ns/x")
+	if err == nil || !strings.Contains(err.Error(), "Leader election") {
+		t.Errorf("err = %v", err)
+	}
+	if d := time.Since(start); d > time.Second {
+		t.Errorf("took %v", d)
+	}
+}
+
+func TestCreateDoesNotRetryClientErrors(t *testing.T) {
+	tc, calls := fakeAdmin(t, 1<<30, http.StatusForbidden)
+	if _, err := tc.create(t.Context(), "persistent://t/ns/x"); err == nil {
+		t.Fatal("no error")
+	}
+	if calls.Load() != 1 {
+		t.Errorf("calls = %d, want 1", calls.Load())
 	}
 }
