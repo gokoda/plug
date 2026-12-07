@@ -4,7 +4,7 @@ go 1.26.5
 
 require (
 	github.com/apache/pulsar-client-go v0.21.0
-	github.com/gokoda/core v0.3.0
+	github.com/gokoda/core v0.4.0
 	github.com/testcontainers/testcontainers-go v0.45.0
 	go.opentelemetry.io/otel v1.48.0
 	go.opentelemetry.io/otel/sdk v1.48.0
