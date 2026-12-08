@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/nats-io/nats.go/jetstream"
+	"go.opentelemetry.io/otel/trace"
 
 	"github.com/gokoda/core/errs"
 	"github.com/gokoda/core/log"
@@ -250,16 +251,12 @@ func (cs *Consumer[T]) handle(ctx context.Context, r *resolved, m jetstream.Msg)
 		_ = m.Term()
 		return
 	}
-	props, key, at := fromHeader(m.Headers())
-	id := md.Stream + ":" + strconv.FormatUint(md.Sequence.Stream, 10)
-	redeliveries := int(md.NumDelivered) - 1
-	ctx = log.WithContext(meta.WithRequestID(ctx, props[PropRequestID]), cs.log)
-	ctx = log.With(ctx, "message_id", id, "topic", r.topic)
-	ctx, span := startProcess(ctx, props, r.topic, cs.cfg.Subscription, id, redeliveries)
+	ctx, span, msg := cs.begin(ctx, r, m, md)
 	defer span.End()
+	key, props, at, redeliveries := msg.Key, msg.Properties, msg.EventTime, msg.Redeliveries
 
 	stop := keepAlive(m)
-	err = cs.call(ctx, m.Data(), Message[T]{ID: id, Key: key, Topic: r.topic, Properties: props, EventTime: at, Redeliveries: redeliveries})
+	err = cs.call(ctx, m.Data(), msg)
 	stop()
 	if err != nil {
 		failSpan(span, err)
@@ -281,6 +278,19 @@ func (cs *Consumer[T]) handle(ctx context.Context, r *resolved, m jetstream.Msg)
 			log.Warn(ctx, "nak failed; the message is redelivered after the ack wait", "err", err)
 		}
 	}
+}
+
+// begin reads a received message's headers into a Message (without its
+// value) and starts its span, with the request ID and message in the
+// context's logger.
+func (cs *Consumer[T]) begin(ctx context.Context, r *resolved, m jetstream.Msg, md *jetstream.MsgMetadata) (context.Context, trace.Span, Message[T]) {
+	props, key, at := fromHeader(m.Headers())
+	id := md.Stream + ":" + strconv.FormatUint(md.Sequence.Stream, 10)
+	redeliveries := int(md.NumDelivered) - 1
+	ctx = log.WithContext(meta.WithRequestID(ctx, props[PropRequestID]), cs.log)
+	ctx = log.With(ctx, "message_id", id, "topic", r.topic)
+	ctx, span := startProcess(ctx, props, r.topic, cs.cfg.Subscription, id, redeliveries)
+	return ctx, span, Message[T]{ID: id, Key: key, Topic: r.topic, Properties: props, EventTime: at, Redeliveries: redeliveries}
 }
 
 // outcome is what happens to a handled message.
