@@ -47,7 +47,12 @@ func (s *sender) Stop(context.Context) error  { return nil }
 
 // A service configured only by NATS_URL, with plug/events routing: the
 // publisher has no default topic, and the consumer decodes with the catalog.
-func TestIntegrationModule(t *testing.T) {
+func TestIntegrationModule(t *testing.T) { testModule(t, false) }
+
+// The same with a broadcast consumer, as a BFF's cache invalidation uses.
+func TestIntegrationModuleBroadcast(t *testing.T) { testModule(t, true) }
+
+func testModule(t *testing.T, broadcast bool) {
 	t.Setenv("NATS_URL", natsURL)
 	t.Setenv("LOG_LEVEL", "warn")
 	tp := "persistent://acme/module/" + topic("events")
@@ -58,7 +63,7 @@ func TestIntegrationModule(t *testing.T) {
 			events.Module(events.Topic(tp, events.JSON(), moduleEvent{})),
 			Module(
 				WithPublisher(""),
-				WithEventConsumer(ConsumerConfig{Topic: tp, Subscription: "self"}, &moduleHandlers{}),
+				WithEventConsumer(ConsumerConfig{Topic: tp, Subscription: "self", Broadcast: broadcast}, &moduleHandlers{}),
 			),
 		).
 		Bind(func(b *gokoda.Binder) {
@@ -76,7 +81,8 @@ func TestIntegrationModule(t *testing.T) {
 	case <-time.After(time.Minute):
 		t.Fatal("service did not start")
 	}
-	m, err := snd.Encoder.Encode(ddd.Envelope{ID: "evt_1", Event: moduleEvent{Text: "hi"}, Name: "module.tested", AggregateID: "agg_1", OccurredAt: time.Now()})
+	// One ID per run: the tests share a stream, which deduplicates by event ID.
+	m, err := snd.Encoder.Encode(ddd.Envelope{ID: "evt_" + tp, Event: moduleEvent{Text: "hi"}, Name: "module.tested", AggregateID: "agg_1", OccurredAt: time.Now()})
 	if err != nil {
 		t.Fatal(err)
 	}
