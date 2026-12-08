@@ -465,3 +465,37 @@ func TestIntegrationZReconnectAfterRestart(t *testing.T) {
 	waitFor(t, "a send to succeed", func() bool { return p.Send(ctx, "k", "after") == nil })
 	waitFor(t, "the message after the restart", func() bool { return slices.Contains(got.all(), "after") })
 }
+
+// Runs after the server restart above, and restarts it again: a broadcast
+// consumer's ephemeral, in-memory consumer doesn't survive the restart, so
+// it must be recreated once the client reconnects.
+func TestIntegrationZZBroadcastSurvivesRestart(t *testing.T) {
+	c := client(t, 2)
+	tp := topic("broadcastrestart")
+	got := &collector[string]{}
+	cs := NewConsumer(c, ConsumerConfig{Topic: tp, Subscription: "cache", Broadcast: true}, func(_ context.Context, m Message[string]) error {
+		got.add(m.Value)
+		return nil
+	}, WithConsumerCodec(String()))
+	run(t, cs)
+	p := NewProducer(c, tp, WithCodec(String()))
+	ctx := context.Background()
+	if err := p.Send(ctx, "k", "before"); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the first message", func() bool { return len(got.all()) == 1 })
+
+	timeout := 5 * time.Second
+	if err := server.Stop(ctx, &timeout); err != nil {
+		t.Fatal(err)
+	}
+	if err := server.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the reconnect", func() bool { return c.Check(ctx) == nil })
+	waitFor(t, "a send to succeed", func() bool { return p.Send(ctx, "k", "after") == nil })
+	waitFor(t, "the message after the restart", func() bool { return slices.Contains(got.all(), "after") })
+	if all := got.all(); all[0] != "before" || slices.Contains(all[1:], "before") {
+		t.Errorf("received %v; the first message came again", all)
+	}
+}
