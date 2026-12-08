@@ -19,6 +19,13 @@
 // The bus is also a core/event.Publisher (see Publisher) and can dispatch
 // events to a core/event.Mux (see SubscribeEvents).
 //
+// Every subscriber gets every message, so a bus behaves like one replica
+// per subscription. SubscribeBroadcast and SubscribeEventsBroadcast follow
+// nats.ConsumerConfig.Broadcast: the subscriber gets every message
+// whatever its subscription name, and a handler error, a panic or a
+// payload that doesn't decode drops the message, with no redelivery or
+// dead letter.
+//
 // To swap NATS for membus in a service, depend on a small interface such
 // as interface{ Send(ctx context.Context, key string, v T) error }, which
 // both *nats.Producer[T] and *membus.Producer[T] satisfy. It has the same
@@ -55,8 +62,9 @@ type Bus struct {
 }
 
 type subscription struct {
-	name    string
-	handler func(context.Context, nats.Message[[]byte]) error
+	name      string
+	broadcast bool
+	handler   func(context.Context, nats.Message[[]byte]) error
 }
 
 // New returns an empty bus.
@@ -116,7 +124,7 @@ func (b *Bus) deliverTo(s *subscription, m nats.Message[[]byte]) {
 		m.Redeliveries = attempt
 		err := call(ctx, s, m)
 		switch {
-		case err == nil:
+		case err == nil || s.broadcast:
 			return
 		case errs.Is(err, errs.KindInvalid) || attempt >= b.MaxRedeliveries:
 			dead := m
@@ -173,11 +181,22 @@ func (p *Producer[T]) SendMessage(ctx context.Context, m nats.Message[T]) error 
 // Subscribe registers h for topic under a subscription name, decoding with
 // codec (default JSON). Each subscription gets every message once.
 func Subscribe[T any](b *Bus, topic, name string, h nats.Handler[T], codec ...nats.Codec[T]) {
+	subscribe(b, topic, name, false, h, codec...)
+}
+
+// SubscribeBroadcast registers h for topic like a consumer with
+// nats.ConsumerConfig.Broadcast: it gets every message, and one that fails
+// or doesn't decode is dropped, not redelivered or dead-lettered.
+func SubscribeBroadcast[T any](b *Bus, topic, name string, h nats.Handler[T], codec ...nats.Codec[T]) {
+	subscribe(b, topic, name, true, h, codec...)
+}
+
+func subscribe[T any](b *Bus, topic, name string, broadcast bool, h nats.Handler[T], codec ...nats.Codec[T]) {
 	c := nats.JSON[T]()
 	if len(codec) > 0 {
 		c = codec[0]
 	}
-	s := &subscription{name: name, handler: func(ctx context.Context, m nats.Message[[]byte]) error {
+	s := &subscription{name: name, broadcast: broadcast, handler: func(ctx context.Context, m nats.Message[[]byte]) error {
 		v, err := c.Decode(m.Value)
 		if err != nil {
 			if !errs.Is(err, errs.KindInvalid) {
@@ -218,6 +237,14 @@ func (p publisher) Publish(ctx context.Context, msgs ...event.Message) error {
 // nats.NewEventConsumer.
 func SubscribeEvents(b *Bus, topic, name string, mux *event.Mux) {
 	Subscribe(b, topic, name, func(ctx context.Context, m nats.Message[[]byte]) error {
+		return mux.Dispatch(ctx, nats.ToEvent(m))
+	}, nats.Raw())
+}
+
+// SubscribeEventsBroadcast dispatches the events published to topic to mux,
+// like nats.NewEventConsumer with nats.ConsumerConfig.Broadcast.
+func SubscribeEventsBroadcast(b *Bus, topic, name string, mux *event.Mux) {
+	SubscribeBroadcast(b, topic, name, func(ctx context.Context, m nats.Message[[]byte]) error {
 		return mux.Dispatch(ctx, nats.ToEvent(m))
 	}, nats.Raw())
 }

@@ -155,3 +155,56 @@ func TestEventsThroughTheBus(t *testing.T) {
 		t.Errorf("an undecodable event should be dead-lettered, an unhandled one acked: %+v", dead)
 	}
 }
+
+func TestBroadcastDropsFailures(t *testing.T) {
+	bus := New()
+	attempts := map[string]int{}
+	var other int
+	SubscribeBroadcast(bus, "t", "cache", func(_ context.Context, m nats.Message[payslip]) error {
+		attempts[m.Key]++
+		switch m.Key {
+		case "fails":
+			return errors.New("boom")
+		case "invalid":
+			return errs.Invalid("bad")
+		case "panics":
+			panic("boom")
+		}
+		return nil
+	})
+	SubscribeBroadcast(bus, "t", "cache", func(context.Context, nats.Message[payslip]) error { other++; return nil })
+	p := NewProducer[payslip](bus, "t")
+	ctx := context.Background()
+	for _, k := range []string{"fails", "invalid", "panics", "ok"} {
+		_ = p.Send(ctx, k, payslip{Employee: k})
+	}
+	_ = NewProducer(bus, "t", nats.String()).Send(ctx, "undecodable", "{oops")
+	if attempts["fails"] != 1 || attempts["invalid"] != 1 || attempts["panics"] != 1 || attempts["ok"] != 1 || attempts["undecodable"] != 0 {
+		t.Errorf("attempts = %v; broadcast messages are never redelivered", attempts)
+	}
+	if other != 4 {
+		t.Errorf("the second subscriber with the same name got %d messages, want 4", other)
+	}
+	if dead := bus.DeadLetters("t"); len(dead) != 0 {
+		t.Errorf("dead letters = %v; broadcast failures are dropped", dead)
+	}
+}
+
+func TestBroadcastEvents(t *testing.T) {
+	bus := New()
+	var got []string
+	for _, replica := range []string{"a", "b"} {
+		mux := event.NewMux()
+		event.Handle(mux, func(_ context.Context, e approved) error { got = append(got, replica+":"+e.By); return nil })
+		SubscribeEventsBroadcast(bus, "auth-events", "cache", mux)
+	}
+	err := bus.Publisher("auth-events").Publish(context.Background(),
+		event.Message{ID: "evt_1", Name: "payrun.approved", Data: []byte(`{oops`)},
+		event.Message{ID: "evt_2", Name: "payrun.approved", Data: []byte(`{"by":"ada"}`)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(got, ",") != "a:ada,b:ada" || len(bus.DeadLetters("auth-events")) != 0 {
+		t.Errorf("handled %v, dead %d", got, len(bus.DeadLetters("auth-events")))
+	}
+}
