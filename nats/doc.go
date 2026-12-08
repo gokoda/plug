@@ -74,6 +74,30 @@
 // Slow handlers are fine: the consumer tells JetStream the message is in
 // progress every 10 seconds.
 //
+// # Broadcast consumers
+//
+// A subscription shares its messages between replicas. With
+// ConsumerConfig.Broadcast, each consumer gets every message instead, as an
+// in-memory cache needs for invalidation:
+//
+//	nats.WithEventConsumer(nats.ConsumerConfig{Topic: t, Subscription: "cache", Broadcast: true}, handlers)
+//
+// Each broadcast consumer reads each topic through its own ephemeral,
+// in-memory JetStream consumer, covering every partition:
+//
+//   - It starts after the last message stored when it starts.
+//   - Its acknowledgement policy is none: a handler error, a panic or a
+//     payload that doesn't decode is logged and the message dropped, never
+//     redelivered or dead-lettered.
+//   - A topic's messages are handled one at a time, in stream order, so
+//     each key's messages stay in order.
+//   - After a reconnect, missed heartbeats, or the server dropping the
+//     consumer, it is recreated where it left off.
+//   - Stop deletes it from the server; if the replica dies instead, the
+//     server removes it after InactiveThreshold (1 minute) without activity.
+//   - Subscription is a name prefix: the consumer is named
+//     <subscription>-<random suffix> in logs and spans.
+//
 // # Deduplication
 //
 // Every message carries a JetStream message ID (Nats-Msg-Id): the event ID
@@ -95,5 +119,6 @@
 // core/event.Mux. With github.com/gokoda/plug/events, the publisher routes
 // each event to its topic and consumers decode with the catalog, as with
 // Pulsar. For unit tests, nats/membus provides in-memory producers,
-// subscriptions and a publisher with the same semantics.
+// subscriptions (shared or broadcast) and a publisher with the same
+// semantics.
 package nats

@@ -40,7 +40,7 @@ nats.Module(
 | `errs.KindInvalid` error, or a payload the codec can't decode | sent straight to the dead-letter topic (reason in `x-dead-reason`), then terminated |
 | any other error, or a panic | redelivered after an exponential backoff (`NackMinDelay` 1s → `NackMaxDelay` 1m); after `MaxRedeliveries` (10) dead-lettered |
 
-The dead-letter topic defaults to `<topic>-<subscription>-DLQ`. Slow handlers are fine: the consumer tells JetStream a message is still in progress every 10 seconds.
+The dead-letter topic defaults to `<topic>-<subscription>-DLQ`. [Broadcast consumers](#broadcast-consumers) differ: they drop failed messages. Slow handlers are fine: the consumer tells JetStream a message is still in progress every 10 seconds.
 
 ## Topics, streams and subjects
 
@@ -69,6 +69,30 @@ The limits:
 - Replicas take partitions as they ask for messages, so work spreads across them, but not evenly.
 - A stream's partition count never changes; `PARTITIONS` only applies to streams created afterwards.
 - Messages without a key are spread by message ID and have no order.
+
+## Broadcast consumers
+
+A subscription shares its messages: each goes to one replica. An in-memory cache needs the opposite, every replica seeing every invalidation. Set `Broadcast`:
+
+```go
+nats.WithEventConsumer(nats.ConsumerConfig{Topic: authevents.Topic, Subscription: "cache", Broadcast: true}, &invalidation.Handlers{})
+
+// or directly
+nats.NewConsumer(client, nats.ConsumerConfig{Topic: "auth-events", Subscription: "cache", Broadcast: true}, handler)
+```
+
+Each broadcast consumer has its own ephemeral JetStream consumer, so every replica gets every message:
+
+- **New messages only.** It starts after the last message in the stream when it starts, and nothing before that is replayed.
+- **Nothing left on the server.** `Stop` deletes the consumer. A replica that dies or is redeployed without stopping has its consumer removed by the server after `InactiveThreshold` (1 minute) without activity.
+- **No retries.** Acknowledgement policy none: a handler error, a panic or a payload the codec can't decode is logged and the message dropped. There is no redelivery and no dead-letter topic. `MaxRedeliveries`, `DeadLetterTopic`, `NackMinDelay`, `NackMaxDelay`, `FromLatest` and `WithConsumerConfig` don't apply.
+- **In order.** One consumer reads every partition of a topic, in stream order, and handles its messages one at a time, so each key's messages stay in order. `Concurrency` (1) caps how many topics' messages run at once.
+- **Reconnects.** After a reconnect, missed heartbeats, or the server dropping the consumer (a restart loses it, since it is kept in memory), the consumer is recreated where it left off, so messages stored meanwhile still arrive.
+- **Names.** `Subscription` is still required and becomes a prefix: each consumer is named `<subscription>-<random>`, in its component name, logs and spans, and on the server as `<subscription>-<random>_<topic name>_<n>_<n>`.
+
+Messages sent while a replica is down are not delivered to it when it comes back, as a new consumer. A cache should expire entries on its own too, as a backstop.
+
+In `membus`, `membus.SubscribeBroadcast` and `membus.SubscribeEventsBroadcast` do the same: the subscriber gets every message whatever its subscription name, and failures are dropped.
 
 ## Deduplication
 
@@ -102,7 +126,7 @@ _ = payslips.Send(ctx, "emp_1", slip)                  // delivered before Send 
 bus.DeadLetters("payslips")
 ```
 
-`nats/membus` has the same API as `pulsar/membus`. Depend on `interface{ Send(ctx context.Context, key string, v T) error }` in services: `*nats.Producer[T]` and `*membus.Producer[T]` both satisfy it. `bus.Publisher(topic)` and `membus.SubscribeEvents` cover events.
+`nats/membus` has the same API as `pulsar/membus`, plus `SubscribeBroadcast` and `SubscribeEventsBroadcast` for broadcast consumers. Depend on `interface{ Send(ctx context.Context, key string, v T) error }` in services: `*nats.Producer[T]` and `*membus.Producer[T]` both satisfy it. `bus.Publisher(topic)` and `membus.SubscribeEvents` cover events.
 
 ## Configuration
 
