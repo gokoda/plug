@@ -2,6 +2,11 @@
 
 All notable changes to `github.com/gokoda/plug/nats`. Versions follow [semantic versioning](https://semver.org); before v1, a minor version may change the API.
 
+## v0.2.0 (2026-12-08)
+
+- Broadcast consumers: `ConsumerConfig.Broadcast` gives each consumer every message of its topics, for in-memory cache invalidation across replicas. Each consumer reads every partition through its own ephemeral, in-memory JetStream consumer, starting at new messages, with acknowledgement policy none: handler and decoding failures are logged and dropped, never retried or dead-lettered. Messages are handled one at a time per topic, so per-key order holds. The consumer is recreated where it left off after a reconnect or if the server drops it, deleted on `Stop`, and removed by the server after `ConsumerConfig.InactiveThreshold` (default 1m) when its replica dies. `Subscription` becomes a name prefix with a random suffix. Works with `NewEventConsumer` and `nats.WithEventConsumer`.
+- `membus.SubscribeBroadcast` and `membus.SubscribeEventsBroadcast`: every subscriber gets every message, whatever its subscription name, and failures are dropped.
+
 ## v0.1.0 (2026-12-08)
 
 First release: NATS JetStream for Gokoda services, mirroring `plug/pulsar`.
