@@ -113,7 +113,7 @@ func WithConsumerCodec[T any](c Codec[T]) ConsumerOption[T] {
 
 // WithConsumerConfig adjusts the native JetStream consumer config of each
 // partition before it is created. Raising MaxAckPending gives up per-key
-// ordering.
+// ordering. It doesn't apply to broadcast consumers.
 func WithConsumerConfig[T any](fn func(*jetstream.ConsumerConfig)) ConsumerOption[T] {
 	return func(cs *Consumer[T]) { cs.native = fn }
 }
@@ -134,26 +134,32 @@ type Consumer[T any] struct {
 	codec   Codec[T]
 	native  func(*jetstream.ConsumerConfig)
 
-	slots  chan struct{} // Concurrency
-	iters  []jetstream.MessagesContext
-	cancel context.CancelFunc
-	done   sync.WaitGroup
-	log    *slog.Logger
+	name    string        // Subscription, with a random suffix for a broadcast consumer
+	slots   chan struct{} // Concurrency
+	iters   []jetstream.MessagesContext
+	readers []*reader // a broadcast consumer's, one per topic
+	cancel  context.CancelFunc
+	done    sync.WaitGroup
+	log     *slog.Logger
 }
 
 // NewConsumer returns a consumer for cfg that calls h for every message.
 // Configuration errors are reported by Start.
 func NewConsumer[T any](c *Client, cfg ConsumerConfig, h Handler[T], opts ...ConsumerOption[T]) *Consumer[T] {
 	cfg, err := cfg.withDefaults()
-	cs := &Consumer[T]{c: c, cfg: cfg, cfgErr: err, handler: h, codec: JSON[T]()}
+	cs := &Consumer[T]{c: c, cfg: cfg, cfgErr: err, handler: h, codec: JSON[T](), name: cfg.Subscription}
+	if cfg.Broadcast {
+		cs.name = cfg.Subscription + "-" + randomSuffix()
+	}
 	for _, o := range opts {
 		o(cs)
 	}
 	return cs
 }
 
-// Name returns the component name.
-func (cs *Consumer[T]) Name() string { return "nats-consumer:" + cs.cfg.Subscription }
+// Name returns the component name: "nats-consumer:<subscription>", with
+// a random suffix for a broadcast consumer.
+func (cs *Consumer[T]) Name() string { return "nats-consumer:" + cs.name }
 
 // backoff is the redelivery delay after a message failed redeliveries
 // times before: NackMinDelay, doubling up to NackMaxDelay.
@@ -180,6 +186,9 @@ func (cs *Consumer[T]) Start(ctx context.Context) error {
 		return cs.cfgErr
 	}
 	cs.log = cs.c.log.With("component", cs.Name())
+	if cs.cfg.Broadcast {
+		return cs.startBroadcast(ctx)
+	}
 	if _, err := cs.c.resolve(ctx, cs.cfg.DeadLetterTopic); err != nil {
 		return err
 	}
@@ -240,8 +249,12 @@ func (cs *Consumer[T]) abort() {
 	for _, it := range cs.iters {
 		it.Stop()
 	}
+	for _, r := range cs.readers {
+		r.stop()
+	}
 	cs.done.Wait()
-	cs.iters = nil
+	cs.removeReaders(context.Background())
+	cs.iters, cs.readers = nil, nil
 }
 
 // receive handles one partition's messages, one at a time.
@@ -313,7 +326,7 @@ func (cs *Consumer[T]) begin(ctx context.Context, r *resolved, m jetstream.Msg, 
 	redeliveries := int(md.NumDelivered) - 1
 	ctx = log.WithContext(meta.WithRequestID(ctx, props[PropRequestID]), cs.log)
 	ctx = log.With(ctx, "message_id", id, "topic", r.topic)
-	ctx, span := startProcess(ctx, props, r.topic, cs.cfg.Subscription, id, redeliveries)
+	ctx, span := startProcess(ctx, props, r.topic, cs.name, id, redeliveries)
 	return ctx, span, Message[T]{ID: id, Key: key, Topic: r.topic, Properties: props, EventTime: at, Redeliveries: redeliveries}
 }
 
@@ -399,7 +412,7 @@ func (cs *Consumer[T]) sendToDeadLetter(ctx context.Context, m jetstream.Msg, ke
 
 // Stop stops receiving and lets the messages in hand finish, up to ctx's
 // deadline. The durable consumers stay on the server, so the subscription
-// resumes where it left off.
+// resumes where it left off; a broadcast consumer's are removed.
 func (cs *Consumer[T]) Stop(ctx context.Context) error {
 	if cs.cancel == nil {
 		return nil
@@ -408,6 +421,9 @@ func (cs *Consumer[T]) Stop(ctx context.Context) error {
 	for _, it := range cs.iters {
 		it.Stop()
 	}
+	for _, r := range cs.readers {
+		r.stop()
+	}
 	done := make(chan struct{})
 	go func() {
 		cs.done.Wait()
@@ -415,8 +431,9 @@ func (cs *Consumer[T]) Stop(ctx context.Context) error {
 	}()
 	select {
 	case <-done:
+		cs.removeReaders(ctx)
 		return nil
 	case <-ctx.Done():
-		return fmt.Errorf("nats consumer %s did not stop in time: %w", cs.cfg.Subscription, ctx.Err())
+		return fmt.Errorf("nats consumer %s did not stop in time: %w", cs.name, ctx.Err())
 	}
 }
