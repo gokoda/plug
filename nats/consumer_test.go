@@ -79,6 +79,16 @@ func TestConsumerConfig(t *testing.T) {
 			t.Errorf("%s: accepted", name)
 		}
 	}
+	bc, err := ConsumerConfig{Topic: "t", Subscription: "cache", Broadcast: true}.withDefaults()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bc.InactiveThreshold != time.Minute || bc.Concurrency != 1 || bc.DeadLetterTopic != "" {
+		t.Errorf("broadcast defaults = %+v", bc)
+	}
+	if _, err := (ConsumerConfig{Topic: "t", Broadcast: true}).withDefaults(); err == nil {
+		t.Error("broadcast without a subscription: accepted")
+	}
 	r, _ := routeOf("persistent://acme/payroll/events")
 	if got := durableName("search", r, 3); got != "search_events_3" {
 		t.Errorf("durableName = %q", got)

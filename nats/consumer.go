@@ -27,13 +27,31 @@ type Handler[T any] func(ctx context.Context, m Message[T]) error
 
 // ConsumerConfig configures a Consumer.
 type ConsumerConfig struct {
-	Topic        string   // one topic, or
-	Topics       []string // several topics
-	Subscription string   // required: consumers sharing a subscription share the work
+	Topic  string   // one topic, or
+	Topics []string // several topics
+
+	// Subscription is required. Consumers sharing a subscription share the
+	// work; for a broadcast consumer it is only a name prefix.
+	Subscription string
+
+	// Broadcast gives this consumer every message of its topics, instead of
+	// sharing them with the other consumers of the subscription: each
+	// replica gets its own copy, as an in-memory cache needs for
+	// invalidation. A broadcast consumer starts at new messages, and a
+	// message whose handler fails, or whose payload doesn't decode, is
+	// logged and dropped: it is never retried or dead-lettered.
+	// MaxRedeliveries, DeadLetterTopic, the Nack delays and FromLatest don't
+	// apply. See "Broadcast consumers" in the package documentation.
+	Broadcast bool
+	// InactiveThreshold is how long the server keeps a broadcast consumer
+	// whose replica stopped asking for messages, because it died or was
+	// redeployed, before removing it (default 1m).
+	InactiveThreshold time.Duration
 
 	// Concurrency is how many messages one consumer handles at once
 	// (default 1), across partitions; a partition's messages are always
-	// handled one at a time.
+	// handled one at a time. A broadcast consumer handles each topic's
+	// messages one at a time.
 	Concurrency int
 	// MaxRedeliveries before a failing message is dead-lettered (default 10).
 	MaxRedeliveries uint32
@@ -63,6 +81,12 @@ func (c ConsumerConfig) withDefaults() (ConsumerConfig, error) {
 	}
 	if c.Concurrency <= 0 {
 		c.Concurrency = 1
+	}
+	if c.Broadcast {
+		if c.InactiveThreshold <= 0 {
+			c.InactiveThreshold = time.Minute
+		}
+		return c, nil
 	}
 	if c.MaxRedeliveries == 0 {
 		c.MaxRedeliveries = 10
