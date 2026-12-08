@@ -2,7 +2,7 @@
 
 All notable changes to `github.com/gokoda/plug/nats`. Versions follow [semantic versioning](https://semver.org); before v1, a minor version may change the API.
 
-## Unreleased
+## v0.1.0 (2026-12-08)
 
 First release: NATS JetStream for Gokoda services, mirroring `plug/pulsar`.
 
