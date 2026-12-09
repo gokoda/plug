@@ -129,6 +129,7 @@ type Engine struct {
 	service    string
 	registered *discovery.Endpoint // set by Start when registered
 	mux        *http.ServeMux
+	root       *Router
 
 	srv      *http.Server
 	listener net.Listener
@@ -142,6 +143,7 @@ type Server = Engine
 // New returns a server for cfg. It does not listen until Start.
 func New(cfg Config, opts ...Option) *Engine {
 	e := &Engine{cfg: cfg.withDefaults(), name: "http", mux: http.NewServeMux()}
+	e.root = &Router{e: e}
 	for _, o := range opts {
 		o(e)
 	}
@@ -153,6 +155,9 @@ func New(cfg Config, opts ...Option) *Engine {
 
 // Handle registers h for a ServeMux pattern such as "GET /payruns/{id}".
 func (e *Engine) Handle(pattern string, h http.Handler) { e.mux.Handle(pattern, h) }
+
+// document adds a route to the OpenAPI document.
+func (e *Engine) document(method, path string, opts []RouteOption) {}
 
 // HandleFunc registers an error-returning handler for a ServeMux pattern.
 // A returned error is written as a JSON error response unless the handler

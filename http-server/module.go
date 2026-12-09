@@ -17,7 +17,7 @@ import (
 //	}
 //
 //	func (c *Controller) Register(e *httpserver.Engine) {
-//		e.HandleFunc("POST /payruns", c.create)
+//		e.Router().Group("/v1").Post("/payruns", c.create)
 //	}
 type Controller interface {
 	Register(e *Engine)
