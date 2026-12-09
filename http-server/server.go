@@ -1,21 +1,28 @@
 // Package httpserver runs an HTTP API on the standard library's ServeMux as
-// an app.Component: graceful shutdown, request IDs, an access log, panic
-// recovery, /healthz, /livez and /readyz, and errs errors written as JSON.
+// an app.Component: routes in groups with their own middleware, graceful
+// shutdown, request IDs, an access log, panic recovery, /healthz, /livez
+// and /readyz, errs errors written as JSON, and an OpenAPI 3.1 document
+// built from the routes.
 //
-//	srv := httpserver.New(cfg.HTTP, httpserver.WithHealth(a.Health()))
-//	srv.HandleFunc("GET /payruns/{id}", func(w http.ResponseWriter, r *http.Request) error {
+//	e := httpserver.New(cfg.HTTP, httpserver.WithHealth(a.Health()))
+//	api := e.Router().Group("/v1", auth)
+//	api.Get("/payruns/{id}", func(w http.ResponseWriter, r *http.Request) error {
 //		p, err := payruns.Find(r.Context(), r.PathValue("id"))
 //		if err != nil {
 //			return err // errs.KindNotFound → 404 with a JSON body
 //		}
 //		return httpserver.JSON(w, http.StatusOK, p)
-//	})
-//	a.Add(srv)
+//	}, apispec.OperationName[apispec.NoBody, PayRun]("Get Pay Run"))
+//	a.Add(e)
 //
 // Handlers may return an error instead of writing one: its errs kind picks
 // the status, and the body is {"error": {"code", "message", "details",
 // "request_id"}}. Errors without a kind are logged and shown as "internal
 // error". There is no response envelope: write what you mean with JSON.
+//
+// Every route is described in the OpenAPI document served at /openapi.yml
+// and /openapi.json, with what its apispec options add (see package
+// apispec). Config.APIGenerationEnabled=false turns that off.
 //
 // Every request gets an OpenTelemetry server span (continuing the caller's
 // traceparent) and an http.server.request.duration measurement; both are
