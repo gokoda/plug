@@ -13,6 +13,7 @@
 | `github.com/gokoda/plug/http-server` | `httpserver` | HTTP API on `net/http`: error-returning handlers, JSON errors, request IDs, access log, `/healthz` and `/readyz` |
 | `github.com/gokoda/plug/pulsar` | `pulsar` | Typed producers and consumers, codecs, dead-lettering, a `core/event.Publisher`, and the `membus` in-memory fake |
 | `github.com/gokoda/plug/nats` | `nats` | NATS JetStream with the same API as `pulsar`: typed producers and consumers, dead-lettering, per-key ordering across replicas, broadcast consumers for cache invalidation, deduplication, a `core/event.Publisher`, and the `membus` fake; about 50 MB of memory instead of Pulsar's 1 GB or more |
+| `github.com/gokoda/plug/etcd` | `etcd` | Optional service discovery on etcd: servers register themselves under the service's name, clients call `discovery:///payroll` instead of an IP and port; only needed where DNS names don't reach |
 | `github.com/gokoda/plug/events` | `events` | Which topic each domain event goes to and how it is encoded (JSON or a protobuf envelope); the catalog porm, the pulsar publisher and consumers follow |
 | `github.com/gokoda/plug/grpc-server` | `grpcserver` | gRPC services with request IDs, logging, recovery, errs → status codes with ErrorInfo, an auth hook and the health service |
 | `github.com/gokoda/plug/grpc-client` | `grpcclient` | gRPC connections with request ID/caller propagation, default deadlines, retries of `UNAVAILABLE` and status → `errs` mapping |
