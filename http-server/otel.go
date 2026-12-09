@@ -41,9 +41,10 @@ func traced(next http.Handler) http.Handler {
 		if status == 0 {
 			status = http.StatusOK
 		}
-		route := inner.Pattern // set by ServeMux on the request it served
+		route := inner.Pattern // set by ServeMux on the request it served, as "GET /v1/payruns/{id}"
 		if route == "" {
 			route = "unmatched"
+			span.SetName(r.Method + " unmatched") // no route: keep path IDs out of span names
 		} else {
 			span.SetName(route)
 		}

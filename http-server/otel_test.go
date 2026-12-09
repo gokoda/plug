@@ -38,12 +38,16 @@ func TestTracingAndMetrics(t *testing.T) {
 	req.Header.Set("traceparent", parent)
 	h.ServeHTTP(httptest.NewRecorder(), req)
 	h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("GET", "/boom", nil))
+	h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("POST", "/nope/run_7", nil))
 
 	ended := spans.Ended()
-	if len(ended) != 2 {
+	if len(ended) != 3 {
 		t.Fatalf("spans = %d", len(ended))
 	}
 	ok, boom := ended[0], ended[1]
+	if ended[2].Name() != "POST unmatched" {
+		t.Errorf("unmatched span = %q", ended[2].Name())
+	}
 	if ok.Name() != "GET /payruns/{id}" || ok.SpanKind() != trace.SpanKindServer || ok.Parent().TraceID().String() != "4bf92f3577b34da6a3ce929d0e0e4736" {
 		t.Errorf("span = %s kind %v parent %v", ok.Name(), ok.SpanKind(), ok.Parent())
 	}
@@ -69,7 +73,7 @@ func TestTracingAndMetrics(t *testing.T) {
 	for _, sm := range rm.ScopeMetrics {
 		for _, m := range sm.Metrics {
 			if m.Name == "http.server.request.duration" {
-				found = len(m.Data.(metricdata.Histogram[float64]).DataPoints) == 2
+				found = len(m.Data.(metricdata.Histogram[float64]).DataPoints) == 3
 			}
 		}
 	}
