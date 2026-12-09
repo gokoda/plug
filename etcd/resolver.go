@@ -29,7 +29,8 @@ func (c *Client) Resolve(ctx context.Context, service, protocol string) ([]disco
 
 // Watch sends the endpoints now and after every change. It keeps watching
 // through reconnects, a lost leader or compaction, reading the whole list
-// again whenever it can't follow the changes.
+// again whenever it can't follow the changes. The channel closes when ctx
+// ends or the client stops.
 func (c *Client) Watch(ctx context.Context, service, protocol string) (<-chan []discovery.Endpoint, error) {
 	if err := checkStarted(c); err != nil {
 		return nil, err
@@ -41,8 +42,12 @@ func (c *Client) Watch(ctx context.Context, service, protocol string) (<-chan []
 	}
 	feed := discovery.NewFeed()
 	feed.Send(sorted(state))
+	ctx, cancel := context.WithCancel(ctx)
+	stop := context.AfterFunc(c.cli.Ctx(), cancel) // the client closing ends every watch
 	go func() {
 		defer feed.Close()
+		defer stop()
+		defer cancel()
 		for {
 			c.follow(ctx, dir, state, rev, feed)
 			// The watch ended: read the list again, then follow from there.

@@ -172,3 +172,23 @@ func TestLostLeaseRegistersAgain(t *testing.T) {
 	await(t, ch, "", time.Second)
 	await(t, ch, "10.0.0.1:9090", 10*time.Second)
 }
+
+func TestStopEndsWatches(t *testing.T) {
+	c := start(t, "/t5")
+	ch, err := c.Watch(context.Background(), "ledger", "grpc")
+	if err != nil {
+		t.Fatal(err)
+	}
+	<-ch // the initial list
+	if err := c.Stop(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case _, ok := <-ch:
+		if ok {
+			t.Fatal("an update after Stop")
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("the watch outlived the client")
+	}
+}
