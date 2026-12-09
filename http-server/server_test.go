@@ -160,6 +160,9 @@ func TestDecode(t *testing.T) {
 		{`not json`, "invalid_json", 400},
 		{`{"amount":"five"}`, "invalid_field", 400},
 		{``, "body_required", 400},
+		{`{"id":"run_1","amount":5} `, "", 201},
+		{`{"id":"run_1","amount":5} {"id":"run_2"}`, "invalid_json", 400},
+		{`{"id":"run_1","amount":5}x`, "invalid_json", 400},
 	}
 	for _, tt := range tests {
 		rec, e := do(t, h, "POST", "/payruns", tt.body)

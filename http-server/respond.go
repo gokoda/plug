@@ -49,14 +49,25 @@ type Validator interface {
 }
 
 // Decode reads the JSON request body into v and, if v implements
-// Validator, validates it. Malformed JSON, a body above the size limit and
-// an empty body are errs.KindInvalid errors. Unknown fields are ignored so
-// clients can evolve independently.
+// Validator, validates it. Malformed JSON, anything after the first JSON
+// value, a body above the size limit and an empty body are
+// errs.KindInvalid errors. Unknown fields are ignored so clients can
+// evolve independently.
 func Decode(r *http.Request, v any) error {
 	if r.Body == nil {
 		return errs.Invalid("request body is required").WithCode("body_required")
 	}
-	err := json.NewDecoder(r.Body).Decode(v)
+	dec := json.NewDecoder(r.Body)
+	err := dec.Decode(v)
+	if err == nil {
+		if extra := dec.Decode(&struct{}{}); !errors.Is(extra, io.EOF) {
+			var tooBig *http.MaxBytesError
+			if errors.As(extra, &tooBig) {
+				return errs.Invalid("request body is larger than %d bytes", tooBig.Limit).WithCode("body_too_large")
+			}
+			return errs.Invalid("request body must hold a single JSON value").WithCode("invalid_json")
+		}
+	}
 	var tooBig *http.MaxBytesError
 	var syntax *json.SyntaxError
 	var typ *json.UnmarshalTypeError
@@ -78,6 +89,15 @@ func Decode(r *http.Request, v any) error {
 		return val.Validate()
 	}
 	return nil
+}
+
+// DecodeJSON reads the JSON request body as a T, as Decode does:
+//
+//	req, err := httpserver.DecodeJSON[CreatePayRunRequest](r)
+func DecodeJSON[T any](r *http.Request) (T, error) {
+	var v T
+	err := Decode(r, &v)
+	return v, err
 }
 
 type errorBody struct {

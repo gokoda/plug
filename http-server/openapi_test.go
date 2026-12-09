@@ -40,8 +40,8 @@ func (c *payRuns) AuthMiddleware(next http.Handler) http.Handler {
 }
 
 func (c *payRuns) create(w http.ResponseWriter, r *http.Request) error {
-	var req CreatePayRunRequest
-	if err := httpserver.Decode(r, &req); err != nil {
+	req, err := httpserver.DecodeJSON[CreatePayRunRequest](r)
+	if err != nil {
 		return err
 	}
 	return httpserver.JSON(w, http.StatusCreated, PayRunResponse{ID: "pr_1", Status: "draft " + req.Period})

@@ -65,3 +65,24 @@ func TestMaxBodyRaisesUploadLimit(t *testing.T) {
 		t.Errorf("upload above MaxBodyBytes on a MaxBody route: %d %s", rec.Code, rec.Body)
 	}
 }
+
+func TestDecodeJSON(t *testing.T) {
+	e := New(Config{})
+	e.Router().Post("/payruns", func(w http.ResponseWriter, r *http.Request) error {
+		p, err := DecodeJSON[payRun](r)
+		if err != nil {
+			return err
+		}
+		return JSON(w, http.StatusCreated, p)
+	})
+	h := e.Handler()
+	if rec, _ := do(t, h, "POST", "/payruns", `{"id":"run_1","amount":5}`); rec.Code != 201 || !strings.Contains(rec.Body.String(), `"id":"run_1"`) {
+		t.Errorf("decoded: %d %s", rec.Code, rec.Body)
+	}
+	if rec, e := do(t, h, "POST", "/payruns", `{"id":"run_1","amount":0}`); rec.Code != 400 || e.Error.Details["field"] != "amount" {
+		t.Errorf("Validate runs: %d %s", rec.Code, rec.Body)
+	}
+	if rec, e := do(t, h, "POST", "/payruns", `{"amount":5}[]`); rec.Code != 400 || e.Error.Code != "invalid_json" {
+		t.Errorf("trailing value: %d %s", rec.Code, rec.Body)
+	}
+}
