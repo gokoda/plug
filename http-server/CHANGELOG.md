@@ -2,11 +2,11 @@
 
 All notable changes to `github.com/gokoda/plug/http-server`. Versions follow [semantic versioning](https://semver.org); before v1, a minor version may change the API.
 
-## Unreleased
+## v0.3.1 (2026-12-09)
 
 ### Changed
 
-- The request's logger (`log.FromContext`) carries `request_id` and `caller`, so lines logged without the request's context have them too. Requires the core release whose `log` writes a key once when both the logger and the context carry it.
+- The request's logger (`log.FromContext`) carries `request_id` and `caller`, so lines logged without the request's context have them too. Requires core v0.7.1, whose `log` writes a key once when both the logger and the context carry it.
 
 ## v0.3.0 (2026-12-09)
 
