@@ -10,6 +10,7 @@ All notable changes to `github.com/gokoda/plug/http-client`. Versions follow [se
 
 ### Changed
 
+- Requires core v0.6.0 (was v0.3.0) for `core/discovery`.
 - `Module`'s client is now a component of the service, as `grpcclient.Module`'s connection is: it stops with the service, closing idle connections and its discovery watches, before the modules it depends on stop.
 
 ## v0.1.1 (2026-12-07)

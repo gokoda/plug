@@ -8,6 +8,10 @@ All notable changes to `github.com/gokoda/plug/grpc-client`. Versions follow [se
 
 - `discovery:///<service>` targets: with `WithResolver(r)`, or in a gokoda service whenever it provides a `core/discovery.Resolver` (such as `plug/etcd`'s), the connection watches the service's registered `grpc` endpoints and balances calls round-robin over them, following changes as they happen. Without a resolver such a target fails `Dial`; with no endpoints registered, calls fail with `UNAVAILABLE`. DNS targets are unchanged.
 
+### Changed
+
+- Requires core v0.6.0 (was v0.3.0) for `core/discovery`.
+
 ## v0.1.1 (2026-12-07)
 
 ### Changed

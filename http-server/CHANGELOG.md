@@ -9,6 +9,10 @@ All notable changes to `github.com/gokoda/plug/http-server`. Versions follow [se
 - Service discovery: with `WithRegistry(r, service)`, or in a gokoda service whenever it provides a `core/discovery.Registry` (such as `plug/etcd`'s), the server registers its address under the service's name with protocol `http` once it is listening, and deregisters at the start of `Stop`, before draining. A failed registration fails `Start`.
 - `Config.AdvertiseAddr` (`HTTP_SERVER_ADVERTISE_ADDR`): the address to register, when it isn't the listening one with a wildcard host replaced by the machine's address.
 
+### Changed
+
+- Requires core v0.6.0 (was v0.3.0) for `core/discovery`.
+
 ## v0.1.1 (2026-12-07)
 
 ### Changed
