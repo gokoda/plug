@@ -13,6 +13,11 @@
 // status code, and when the server is a gokoda grpcserver, the errs code and
 // details come back from its ErrorInfo detail. The original status stays
 // reachable with status.FromError or errors.As.
+//
+// Targets are gRPC targets such as "ledger:9090", resolved by DNS. With a
+// discovery.Resolver (WithResolver, or in a gokoda service a registry
+// module such as plug/etcd's), "discovery:///ledger" reaches the endpoints
+// the ledger service registered instead, following them as they change.
 package grpcclient
 
 import (
@@ -31,6 +36,7 @@ import (
 	"google.golang.org/grpc/keepalive"
 	"google.golang.org/grpc/metadata"
 
+	"github.com/gokoda/core/discovery"
 	"github.com/gokoda/core/errs"
 	"github.com/gokoda/core/log"
 )
@@ -38,7 +44,8 @@ import (
 // Config holds the connection settings. Load it with github.com/gokoda/core/config;
 // zero fields get the defaults shown in the tags.
 type Config struct {
-	// Target is a gRPC target: "ledger:9090", "dns:///ledger.internal:9090".
+	// Target is a gRPC target: "ledger:9090", "dns:///ledger.internal:9090",
+	// or "discovery:///ledger" with a discovery.Resolver.
 	Target           string        `env:"TARGET" required:"true"`
 	Timeout          time.Duration `env:"TIMEOUT" default:"10s"` // deadline for unary calls whose context has none
 	Retries          int           `env:"RETRIES" default:"2"`   // extra attempts on UNAVAILABLE; -1 disables
@@ -86,6 +93,7 @@ type options struct {
 	unary    []grpc.UnaryClientInterceptor
 	stream   []grpc.StreamClientInterceptor
 	dial     []grpc.DialOption
+	resolver discovery.Resolver
 }
 
 // WithLogger sets the logger (default: log.FromContext of each call).
@@ -143,6 +151,9 @@ func Dial(_ context.Context, cfg Config, opts ...Option) (*Conn, error) {
 	if err != nil {
 		return nil, err
 	}
+	if isDiscovery(cfg.Target) && o.resolver == nil {
+		return nil, errs.Invalid("grpcclient: target %q needs a discovery resolver: add a registry module such as etcd.Module(), or pass WithResolver", cfg.Target)
+	}
 	c := &caller{cfg: cfg, o: o}
 	dopts := []grpc.DialOption{
 		grpc.WithTransportCredentials(creds),
@@ -155,6 +166,9 @@ func Dial(_ context.Context, cfg Config, opts ...Option) (*Conn, error) {
 		grpc.WithDefaultCallOptions(grpc.MaxCallRecvMsgSize(cfg.MaxRecvMsgBytes)),
 		grpc.WithChainUnaryInterceptor(append([]grpc.UnaryClientInterceptor{c.unary}, o.unary...)...),
 		grpc.WithChainStreamInterceptor(append([]grpc.StreamClientInterceptor{c.stream}, o.stream...)...),
+	}
+	if o.resolver != nil {
+		dopts = append(dopts, grpc.WithResolvers(discoveryBuilder{r: o.resolver}))
 	}
 	cc, err := grpc.NewClient(cfg.Target, append(dopts, o.dial...)...)
 	if err != nil {

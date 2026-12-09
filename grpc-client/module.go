@@ -7,6 +7,8 @@ import (
 
 	"google.golang.org/grpc"
 
+	"github.com/gokoda/core/di"
+	"github.com/gokoda/core/discovery"
 	"github.com/gokoda/core/gokoda"
 )
 
@@ -22,7 +24,9 @@ import (
 //	}
 //
 // The connection starts and stops with the service; calls carry the
-// service's name as the caller.
+// service's name as the caller. When the service provides a
+// discovery.Resolver (add plug/etcd's module), targets such as
+// discovery:///payroll reach the endpoints payroll registered.
 func Module[C any](name string, newClient func(grpc.ClientConnInterface) C, opts ...Option) gokoda.Module {
 	prefix := strings.ToUpper(name) + "_GRPC"
 	component := strings.ToLower(name) + "-grpc"
@@ -31,8 +35,12 @@ func Module[C any](name string, newClient func(grpc.ClientConnInterface) C, opts
 		if err := b.Config(prefix, &cfg); err != nil {
 			return err
 		}
-		b.Provide(func(ctx context.Context, logger *slog.Logger) (*moduleClient[C], error) {
-			conn, err := Dial(ctx, cfg, append([]Option{WithLogger(logger), WithName(component), WithCaller(b.Service())}, opts...)...)
+		b.Provide(func(ctx context.Context, logger *slog.Logger, res di.Optional[discovery.Resolver]) (*moduleClient[C], error) {
+			base := []Option{WithLogger(logger), WithName(component), WithCaller(b.Service())}
+			if r, ok := res.Get(); ok {
+				base = append(base, WithResolver(r))
+			}
+			conn, err := Dial(ctx, cfg, append(base, opts...)...)
 			if err != nil {
 				return nil, err
 			}

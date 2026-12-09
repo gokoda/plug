@@ -31,9 +31,13 @@ Every call returns `errs` errors, the inverse of grpc-server's mapping: `Invalid
 - Up to `RETRIES` (2) extra attempts on `UNAVAILABLE` with backoff, and round-robin balancing across resolved addresses.
 - One log line: debug when OK, warn when the server failed or couldn't be reached.
 
+## Service discovery
+
+On Kubernetes, Docker Compose and Railway, a DNS target such as `payroll:9090` already reaches every replica, balanced round-robin. Where DNS doesn't reach, add a `core/discovery` registry such as `etcd.Module()` from [`plug/etcd`](../etcd) and use `discovery:///payroll` as the target: the connection watches the `grpc` endpoints payroll's servers registered and balances over them, following instances as they start and stop. Outside a gokoda service, pass `WithResolver(resolver)`. A `discovery:///` target without a resolver fails `Dial`; when the service has no endpoints registered, calls fail with `UNAVAILABLE`.
+
 ## Configuration
 
-`TARGET` (required: `host:port` or `dns:///host:port`), `TIMEOUT` (10s), `RETRIES` (2; `-1` disables), `KEEPALIVE_TIME` (30s), `KEEPALIVE_TIMEOUT` (10s), `MAX_RECV_MSG_BYTES` (4 MiB), `TLS` (false), `TLS_CA_FILE`, `TLS_SERVER_NAME`.
+`TARGET` (required: `host:port`, `dns:///host:port`, or `discovery:///service` with a registry), `TIMEOUT` (10s), `RETRIES` (2; `-1` disables), `KEEPALIVE_TIME` (30s), `KEEPALIVE_TIMEOUT` (10s), `MAX_RECV_MSG_BYTES` (4 MiB), `TLS` (false), `TLS_CA_FILE`, `TLS_SERVER_NAME`.
 
 `Dial` does no I/O and `Start` doesn't wait for the server, so a downstream outage never stops this service from starting.
 
