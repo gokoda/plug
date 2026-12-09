@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/gokoda/core/errs"
+	"github.com/gokoda/plug/http-server/apispec"
 )
 
 // File is an uploaded file read into memory.
@@ -19,26 +20,10 @@ type File struct {
 	Data        []byte
 }
 
-// FileLimits bound an upload.
-type FileLimits struct {
-	MaxFileBytes  int64    // per file (default 10 MiB)
-	MaxFiles      int      // default 10
-	MaxTotalBytes int64    // files and fields together (default 32 MiB)
-	AllowedTypes  []string // sniffed content types to accept, e.g. "image/png", "application/pdf"; empty accepts any
-}
-
-func (l FileLimits) withDefaults() FileLimits {
-	if l.MaxFileBytes <= 0 {
-		l.MaxFileBytes = 10 << 20
-	}
-	if l.MaxFiles <= 0 {
-		l.MaxFiles = 10
-	}
-	if l.MaxTotalBytes <= 0 {
-		l.MaxTotalBytes = 32 << 20
-	}
-	return l
-}
+// FileLimits bound an upload (see apispec.FileLimits for the fields). It
+// is the apispec type, so the same limits document the route with
+// apispec's MultipartUpload.
+type FileLimits = apispec.FileLimits
 
 // Files reads a multipart/form-data request: the uploaded files and the
 // plain form fields. It streams the body part by part, so limits are
@@ -48,7 +33,7 @@ func (l FileLimits) withDefaults() FileLimits {
 //
 // The server's MaxBodyBytes still applies: raise it for upload routes.
 func Files(r *http.Request, limits FileLimits) ([]File, map[string]string, error) {
-	l := limits.withDefaults()
+	l := limits.WithDefaults()
 	mr, err := r.MultipartReader()
 	if err != nil {
 		return nil, nil, errs.Invalid("request must be multipart/form-data").WithCode("not_multipart")

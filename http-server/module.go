@@ -16,11 +16,11 @@ import (
 //		PayRuns *services.PayRunService
 //	}
 //
-//	func (c *Controller) Register(s *httpserver.Server) {
-//		s.HandleFunc("POST /payruns", c.create)
+//	func (c *Controller) Register(e *httpserver.Engine) {
+//		e.HandleFunc("POST /payruns", c.create)
 //	}
 type Controller interface {
-	Register(s *Server)
+	Register(e *Engine)
 }
 
 // ModuleOption configures Module.
@@ -64,7 +64,7 @@ func Module(opts ...ModuleOption) gokoda.Module {
 		if err := b.Config("HTTP_SERVER", &cfg); err != nil {
 			return err
 		}
-		b.ProvideWith(o.controllers, func(logger *slog.Logger, h *health.Registry, reg di.Optional[discovery.Registry]) *Server {
+		b.ProvideWith(o.controllers, func(logger *slog.Logger, h *health.Registry, reg di.Optional[discovery.Registry]) *Engine {
 			base := []Option{WithLogger(logger), WithHealth(h)}
 			if r, ok := reg.Get(); ok {
 				base = append(base, WithRegistry(r, b.Service()))

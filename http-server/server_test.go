@@ -20,7 +20,10 @@ import (
 	"github.com/gokoda/core/meta"
 )
 
-var _ app.Component = (*Server)(nil)
+var (
+	_ app.Component = (*Engine)(nil)
+	_ *Engine       = (*Server)(nil) // the old name still works
+)
 
 type errResp struct {
 	Error struct {
@@ -236,6 +239,10 @@ func TestHealthEndpoints(t *testing.T) {
 	rec, _ := do(t, s.Handler(), "GET", "/healthz", "")
 	if rec.Code != 200 || !strings.Contains(rec.Body.String(), `"ok"`) {
 		t.Errorf("healthz: %d %s", rec.Code, rec.Body)
+	}
+	rec, _ = do(t, s.Handler(), "GET", "/livez", "")
+	if rec.Code != 200 || !strings.Contains(rec.Body.String(), `"ok"`) {
+		t.Errorf("livez: %d %s", rec.Code, rec.Body)
 	}
 	rec, _ = do(t, s.Handler(), "GET", "/readyz", "")
 	if rec.Code != 200 {

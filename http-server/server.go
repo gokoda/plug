@@ -1,6 +1,6 @@
 // Package httpserver runs an HTTP API on the standard library's ServeMux as
 // an app.Component: graceful shutdown, request IDs, an access log, panic
-// recovery, /healthz and /readyz, and errs errors written as JSON.
+// recovery, /healthz, /livez and /readyz, and errs errors written as JSON.
 //
 //	srv := httpserver.New(cfg.HTTP, httpserver.WithHealth(a.Health()))
 //	srv.HandleFunc("GET /payruns/{id}", func(w http.ResponseWriter, r *http.Request) error {
@@ -90,35 +90,36 @@ func (c Config) withDefaults() Config {
 	return c
 }
 
-// Option configures a Server.
-type Option func(*Server)
+// Option configures an Engine.
+type Option func(*Engine)
 
 // WithLogger sets the logger (default: the app's logger from the start
 // context, or slog.Default before Start).
-func WithLogger(l *slog.Logger) Option { return func(s *Server) { s.log = l } }
+func WithLogger(l *slog.Logger) Option { return func(e *Engine) { e.log = l } }
 
 // WithName sets the component name (default "http").
-func WithName(name string) Option { return func(s *Server) { s.name = name } }
+func WithName(name string) Option { return func(e *Engine) { e.name = name } }
 
 // WithHealth serves the registry's report at /readyz. Pass app.Health() so
 // readiness follows the app and its components. Without it, /readyz
 // reports ready while the server runs.
-func WithHealth(r *health.Registry) Option { return func(s *Server) { s.health = r } }
+func WithHealth(r *health.Registry) Option { return func(e *Engine) { e.health = r } }
 
 // WithMiddleware wraps every route, after the built-in request ID, access
 // log and recovery middleware. The first one given runs first.
 func WithMiddleware(mw ...func(http.Handler) http.Handler) Option {
-	return func(s *Server) { s.middleware = append(s.middleware, mw...) }
+	return func(e *Engine) { e.middleware = append(e.middleware, mw...) }
 }
 
 // WithRegistry registers the server in r as service, protocol
 // discovery.ProtocolHTTP, while it runs (see the package documentation).
 func WithRegistry(r discovery.Registry, service string) Option {
-	return func(s *Server) { s.registry, s.service = r, service }
+	return func(e *Engine) { e.registry, e.service = r, service }
 }
 
-// Server is an HTTP server. Register routes before Start.
-type Server struct {
+// Engine is an HTTP server. Register routes before Start, with Router or,
+// for raw ServeMux patterns, Handle and HandleFunc.
+type Engine struct {
 	cfg        Config
 	name       string
 	log        *slog.Logger
@@ -135,38 +136,42 @@ type Server struct {
 	done     chan struct{}
 }
 
+// Server is the name Engine had before; it is the same type.
+type Server = Engine
+
 // New returns a server for cfg. It does not listen until Start.
-func New(cfg Config, opts ...Option) *Server {
-	s := &Server{cfg: cfg.withDefaults(), name: "http", mux: http.NewServeMux()}
+func New(cfg Config, opts ...Option) *Engine {
+	e := &Engine{cfg: cfg.withDefaults(), name: "http", mux: http.NewServeMux()}
 	for _, o := range opts {
-		o(s)
+		o(e)
 	}
-	s.mux.HandleFunc("GET /healthz", s.healthz)
-	s.mux.HandleFunc("GET /readyz", s.readyz)
-	return s
+	e.mux.HandleFunc("GET /healthz", e.healthz)
+	e.mux.HandleFunc("GET /livez", e.healthz)
+	e.mux.HandleFunc("GET /readyz", e.readyz)
+	return e
 }
 
 // Handle registers h for a ServeMux pattern such as "GET /payruns/{id}".
-func (s *Server) Handle(pattern string, h http.Handler) { s.mux.Handle(pattern, h) }
+func (e *Engine) Handle(pattern string, h http.Handler) { e.mux.Handle(pattern, h) }
 
 // HandleFunc registers an error-returning handler for a ServeMux pattern.
 // A returned error is written as a JSON error response unless the handler
 // already wrote one.
-func (s *Server) HandleFunc(pattern string, h func(w http.ResponseWriter, r *http.Request) error) {
-	s.mux.Handle(pattern, HandlerFunc(h))
+func (e *Engine) HandleFunc(pattern string, h func(w http.ResponseWriter, r *http.Request) error) {
+	e.mux.Handle(pattern, HandlerFunc(h))
 }
 
 // Handler returns the complete handler (middleware and routes), for tests
 // with httptest or for mounting elsewhere.
-func (s *Server) Handler() http.Handler {
-	var h http.Handler = jsonNotFound(s.mux)
-	for i := len(s.middleware) - 1; i >= 0; i-- {
-		h = s.middleware[i](h)
+func (e *Engine) Handler() http.Handler {
+	var h http.Handler = jsonNotFound(e.mux)
+	for i := len(e.middleware) - 1; i >= 0; i-- {
+		h = e.middleware[i](h)
 	}
-	if len(s.cfg.CORSOrigins) > 0 {
-		h = CORS(CORSConfig{Origins: s.cfg.CORSOrigins, Credentials: s.cfg.CORSCredentials})(h)
+	if len(e.cfg.CORSOrigins) > 0 {
+		h = CORS(CORSConfig{Origins: e.cfg.CORSOrigins, Credentials: e.cfg.CORSCredentials})(h)
 	}
-	h = limitBody(h, s.cfg.MaxBodyBytes)
+	h = limitBody(h, e.cfg.MaxBodyBytes)
 	h = recoverer(h)
 	h = accessLog(h)
 	h = traced(h)
@@ -175,12 +180,12 @@ func (s *Server) Handler() http.Handler {
 }
 
 // Name returns the component name.
-func (s *Server) Name() string { return s.name }
+func (e *Engine) Name() string { return e.name }
 
 // Addr returns the address the server listens on, after Start; useful with
 // Addr ":0" in tests.
-func (s *Server) Addr() string {
-	if a := s.addr.Load(); a != nil {
+func (e *Engine) Addr() string {
+	if a := e.addr.Load(); a != nil {
 		return *a
 	}
 	return ""
@@ -189,97 +194,97 @@ func (s *Server) Addr() string {
 // Start listens on the configured address and serves in the background. A
 // listen error (such as the port being taken) fails Start; a later serve
 // error shuts the app down via app.Fail.
-func (s *Server) Start(ctx context.Context) error {
-	if s.log == nil {
-		s.log = log.FromContext(ctx)
+func (e *Engine) Start(ctx context.Context) error {
+	if e.log == nil {
+		e.log = log.FromContext(ctx)
 	}
-	s.log = s.log.With("component", s.name)
-	ln, err := net.Listen("tcp", s.cfg.Addr)
+	e.log = e.log.With("component", e.name)
+	ln, err := net.Listen("tcp", e.cfg.Addr)
 	if err != nil {
-		return fmt.Errorf("listen on %s: %w", s.cfg.Addr, err)
+		return fmt.Errorf("listen on %s: %w", e.cfg.Addr, err)
 	}
-	s.listener = ln
+	e.listener = ln
 	bound := ln.Addr().String()
-	s.addr.Store(&bound)
-	base := log.WithContext(context.WithoutCancel(ctx), s.log)
-	s.srv = &http.Server{
-		Handler:           s.Handler(),
-		ReadHeaderTimeout: s.cfg.ReadHeaderTimeout,
-		ReadTimeout:       s.cfg.ReadTimeout,
-		WriteTimeout:      s.cfg.WriteTimeout,
-		IdleTimeout:       s.cfg.IdleTimeout,
+	e.addr.Store(&bound)
+	base := log.WithContext(context.WithoutCancel(ctx), e.log)
+	e.srv = &http.Server{
+		Handler:           e.Handler(),
+		ReadHeaderTimeout: e.cfg.ReadHeaderTimeout,
+		ReadTimeout:       e.cfg.ReadTimeout,
+		WriteTimeout:      e.cfg.WriteTimeout,
+		IdleTimeout:       e.cfg.IdleTimeout,
 		BaseContext:       func(net.Listener) context.Context { return base },
-		ErrorLog:          slog.NewLogLogger(s.log.Handler(), slog.LevelWarn),
+		ErrorLog:          slog.NewLogLogger(e.log.Handler(), slog.LevelWarn),
 	}
-	s.done = make(chan struct{})
+	e.done = make(chan struct{})
 	go func() {
-		defer close(s.done)
+		defer close(e.done)
 		var err error
-		if s.cfg.TLSCertFile != "" && s.cfg.TLSKeyFile != "" {
-			err = s.srv.ServeTLS(ln, s.cfg.TLSCertFile, s.cfg.TLSKeyFile)
+		if e.cfg.TLSCertFile != "" && e.cfg.TLSKeyFile != "" {
+			err = e.srv.ServeTLS(ln, e.cfg.TLSCertFile, e.cfg.TLSKeyFile)
 		} else {
-			err = s.srv.Serve(ln)
+			err = e.srv.Serve(ln)
 		}
 		if err != nil && !errors.Is(err, http.ErrServerClosed) {
 			app.Fail(ctx, fmt.Errorf("http server: %w", err))
 		}
 	}()
-	s.log.Info("http server listening", "addr", ln.Addr().String())
-	if err := s.register(ctx, bound); err != nil {
-		_ = s.srv.Close()
-		<-s.done
+	e.log.Info("http server listening", "addr", ln.Addr().String())
+	if err := e.register(ctx, bound); err != nil {
+		_ = e.srv.Close()
+		<-e.done
 		return err
 	}
 	return nil
 }
 
 // register announces the server in the registry, if it has one.
-func (s *Server) register(ctx context.Context, bound string) error {
-	if s.registry == nil {
+func (e *Engine) register(ctx context.Context, bound string) error {
+	if e.registry == nil {
 		return nil
 	}
-	addr, err := discovery.AdvertiseAddr(s.cfg.AdvertiseAddr, bound)
+	addr, err := discovery.AdvertiseAddr(e.cfg.AdvertiseAddr, bound)
 	if err != nil {
 		return err
 	}
-	e := discovery.Endpoint{Service: s.service, Protocol: discovery.ProtocolHTTP, ID: discovery.InstanceID(), Addr: addr}
-	if err := s.registry.Register(ctx, e); err != nil {
-		return fmt.Errorf("register %s for discovery: %w", s.service, err)
+	ep := discovery.Endpoint{Service: e.service, Protocol: discovery.ProtocolHTTP, ID: discovery.InstanceID(), Addr: addr}
+	if err := e.registry.Register(ctx, ep); err != nil {
+		return fmt.Errorf("register %s for discovery: %w", e.service, err)
 	}
-	s.registered = &e
+	e.registered = &ep
 	return nil
 }
 
 // Stop deregisters the server from discovery, stops accepting connections and waits for in-flight requests to
 // finish, up to ctx's deadline; then it closes the remaining connections.
-func (s *Server) Stop(ctx context.Context) error {
-	if s.srv == nil {
+func (e *Engine) Stop(ctx context.Context) error {
+	if e.srv == nil {
 		return nil
 	}
-	if e := s.registered; e != nil { // first, so clients stop picking this server
-		if err := s.registry.Deregister(ctx, *e); err != nil {
-			s.log.Warn("could not deregister from discovery", "err", err)
+	if ep := e.registered; ep != nil { // first, so clients stop picking this server
+		if err := e.registry.Deregister(ctx, *ep); err != nil {
+			e.log.Warn("could not deregister from discovery", "err", err)
 		}
-		s.registered = nil
+		e.registered = nil
 	}
-	err := s.srv.Shutdown(ctx)
+	err := e.srv.Shutdown(ctx)
 	if err != nil {
-		_ = s.srv.Close()
+		_ = e.srv.Close()
 	}
-	<-s.done
+	<-e.done
 	return err
 }
 
-func (s *Server) healthz(w http.ResponseWriter, _ *http.Request) {
+func (e *Engine) healthz(w http.ResponseWriter, _ *http.Request) {
 	_ = JSON(w, http.StatusOK, map[string]string{"status": "ok"})
 }
 
-func (s *Server) readyz(w http.ResponseWriter, r *http.Request) {
-	if s.health == nil {
+func (e *Engine) readyz(w http.ResponseWriter, r *http.Request) {
+	if e.health == nil {
 		_ = JSON(w, http.StatusOK, health.Report{Status: health.StatusUp, Checks: map[string]health.Result{}})
 		return
 	}
-	rep := s.health.Check(r.Context())
+	rep := e.health.Check(r.Context())
 	status := http.StatusOK
 	if !rep.OK() {
 		status = http.StatusServiceUnavailable
