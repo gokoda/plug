@@ -8,6 +8,10 @@ All notable changes to `github.com/gokoda/plug/http-client`. Versions follow [se
 
 - `discovery://<service>` URLs, as the base URL or in a request: with `WithResolver(r)`, or in a gokoda service whenever it provides a `core/discovery.Resolver` (such as `plug/etcd`'s), each attempt goes to the next of the service's registered `http` endpoints, round-robin, so retries try another instance. Requests use plain HTTP with the service's name as `Host`. The client watches each service it calls and stops watching on `Stop`. A `discovery://` base URL without a resolver panics in `New` and fails the module; with no endpoints registered, requests fail with `errs.KindUnavailable`.
 
+### Changed
+
+- `Module`'s client is now a component of the service, as `grpcclient.Module`'s connection is: it stops with the service, closing idle connections and its discovery watches, before the modules it depends on stop.
+
 ## v0.1.1 (2026-12-07)
 
 ### Changed

@@ -19,7 +19,8 @@ import (
 //
 //	func New(c *httpclient.Client) *bankclient.Client { return &bankclient.Client{HTTP: c} }
 //
-// Requests carry the service's name as the caller. When the service
+// The client stops with the service, closing idle connections. Requests
+// carry the service's name as the caller. When the service
 // provides a discovery.Resolver (add plug/etcd's module), a base URL such
 // as discovery://bank reaches the http endpoints bank registered.
 func Module[C any](name string, wrap func(*Client) C, opts ...Option) gokoda.Module {
@@ -30,16 +31,24 @@ func Module[C any](name string, wrap func(*Client) C, opts ...Option) gokoda.Mod
 		if err := b.Config(prefix, &cfg); err != nil {
 			return err
 		}
-		b.Provide(func(logger *slog.Logger, res di.Optional[discovery.Resolver]) (C, error) {
+		b.Provide(func(logger *slog.Logger, res di.Optional[discovery.Resolver]) (*moduleClient[C], error) {
 			base := []Option{WithLogger(logger), WithName(component), WithCaller(b.Service())}
 			if r, ok := res.Get(); ok {
 				base = append(base, WithResolver(r))
 			} else if strings.HasPrefix(cfg.BaseURL, discoveryScheme+"://") {
-				var zero C
-				return zero, errs.Invalid("%s_BASE_URL %q needs a discovery resolver: add a registry module such as etcd.Module()", prefix, cfg.BaseURL)
+				return nil, errs.Invalid("%s_BASE_URL %q needs a discovery resolver: add a registry module such as etcd.Module()", prefix, cfg.BaseURL)
 			}
-			return wrap(New(cfg, append(base, opts...)...)), nil
+			c := New(cfg, append(base, opts...)...)
+			return &moduleClient[C]{Client: c, wrapped: wrap(c)}, nil
 		})
+		b.Provide(func(m *moduleClient[C]) C { return m.wrapped })
 		return nil
 	})
+}
+
+// moduleClient keeps one module's client, so it stops with the service,
+// and the value wrap made of it.
+type moduleClient[C any] struct {
+	*Client
+	wrapped C
 }

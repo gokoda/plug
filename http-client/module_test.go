@@ -4,10 +4,12 @@ import (
 	"context"
 	"net/http"
 	"testing"
+	"time"
 
 	"github.com/gokoda/core/discovery"
 	"github.com/gokoda/core/errs"
 	"github.com/gokoda/core/gokoda"
+	"github.com/gokoda/core/health"
 	httpclient "github.com/gokoda/plug/http-client"
 )
 
@@ -64,3 +66,51 @@ func TestModuleUsesTheServiceResolver(t *testing.T) {
 }
 
 type bankUser struct{ Bank *httpclient.Client }
+
+// watchRecorder is a resolver that keeps the contexts it watches with.
+type watchRecorder struct {
+	*discovery.Memory
+	ctxs chan context.Context
+}
+
+func (w *watchRecorder) Watch(ctx context.Context, service, protocol string) (<-chan []discovery.Endpoint, error) {
+	w.ctxs <- ctx
+	return w.Memory.Watch(ctx, service, protocol)
+}
+
+func TestModuleClientStopsWithTheService(t *testing.T) {
+	t.Setenv("BANK_HTTP_BASE_URL", "discovery://bank")
+	t.Setenv("BANK_HTTP_RETRIES", "-1")
+	t.Setenv("LOG_LEVEL", "error")
+	res := &watchRecorder{Memory: discovery.NewMemory(), ctxs: make(chan context.Context, 1)}
+	p := &payouts{}
+	svc := gokoda.New("payroll").
+		Modules(httpclient.Module("BANK", newBankClient)).
+		Bind(func(b *gokoda.Binder) {
+			b.Provide(func() discovery.Resolver { return res })
+			b.Use(p)
+		})
+	ctx, cancel := context.WithCancel(context.Background())
+	a, err := svc.Build(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- svc.Run(ctx) }()
+	for deadline := time.Now().Add(5 * time.Second); a.Health().Check(ctx).Status != health.StatusUp; time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the service did not start")
+		}
+	}
+	_, _ = p.Bank.Balance(context.Background()) // no endpoints, but it starts the watch
+	watchCtx := <-res.ctxs
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-watchCtx.Done():
+	case <-time.After(time.Second):
+		t.Fatal("the client's watch outlived the service")
+	}
+}
