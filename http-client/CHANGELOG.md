@@ -2,7 +2,7 @@
 
 All notable changes to `github.com/gokoda/plug/http-client`. Versions follow [semantic versioning](https://semver.org); before v1, a minor version may change the API.
 
-## Unreleased
+## v0.2.0 (2026-12-09)
 
 ### Added
 
