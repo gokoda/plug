@@ -31,7 +31,8 @@ type FileLimits = apispec.FileLimits
 // errs.KindInvalid errors with codes not_multipart, file_too_large,
 // too_many_files, upload_too_large and file_type_not_allowed.
 //
-// The server's MaxBodyBytes still applies: raise it for upload routes.
+// The engine's body limit (Config.MaxBodyBytes) still applies: wrap upload
+// routes in MaxBody to raise it for them alone.
 func Files(r *http.Request, limits FileLimits) ([]File, map[string]string, error) {
 	l := limits.WithDefaults()
 	mr, err := r.MultipartReader()

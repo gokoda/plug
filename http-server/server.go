@@ -281,11 +281,13 @@ func (e *Engine) Handler() http.Handler {
 	if len(e.cfg.CORSOrigins) > 0 {
 		h = CORS(CORSConfig{Origins: e.cfg.CORSOrigins, Credentials: e.cfg.CORSCredentials})(h)
 	}
-	h = limitBody(h, e.cfg.MaxBodyBytes)
 	h = recoverer(h)
 	h = accessLog(h)
 	h = traced(h)
 	h = requestID(h)
+	// Outermost, because it adds to the context: a request copied below
+	// traced would hide the matched route (Request.Pattern) from it.
+	h = limitBody(h, e.cfg.MaxBodyBytes)
 	return h
 }
 

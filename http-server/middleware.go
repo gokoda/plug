@@ -2,7 +2,9 @@ package httpserver
 
 import (
 	"bytes"
+	"context"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"runtime/debug"
@@ -70,7 +72,7 @@ func accessLog(next http.Handler) http.Handler {
 		switch {
 		case status >= 500:
 			level = slog.LevelError
-		case r.URL.Path == "/healthz" || r.URL.Path == "/readyz":
+		case r.URL.Path == "/healthz" || r.URL.Path == "/livez" || r.URL.Path == "/readyz":
 			level = slog.LevelDebug
 		}
 		log.FromContext(r.Context()).Log(r.Context(), level, "http request",
@@ -100,14 +102,64 @@ func recoverer(next http.Handler) http.Handler {
 	})
 }
 
-// limitBody caps request bodies; Decode reports bodies above the cap.
+// limitBody caps request bodies at max (Config.MaxBodyBytes); MaxBody
+// changes the cap for a route. Decode and Files report bodies above it.
 func limitBody(next http.Handler, max int64) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Body != nil {
-			r.Body = http.MaxBytesReader(w, r.Body, max)
+			b := &adjustableBody{src: r.Body, w: w, limit: max}
+			r.Body = b
+			r = r.WithContext(context.WithValue(r.Context(), bodyLimitKey{}, b))
 		}
 		next.ServeHTTP(w, r)
 	})
+}
+
+type bodyLimitKey struct{}
+
+// adjustableBody enforces a size limit that MaxBody may change until the
+// body is first read.
+type adjustableBody struct {
+	src   io.ReadCloser
+	w     http.ResponseWriter
+	limit int64
+	r     io.ReadCloser // http.MaxBytesReader, made on the first Read
+}
+
+func (b *adjustableBody) Read(p []byte) (int, error) {
+	if b.r == nil {
+		b.r = http.MaxBytesReader(b.w, b.src, b.limit)
+	}
+	return b.r.Read(p)
+}
+
+func (b *adjustableBody) Close() error {
+	if b.r != nil {
+		return b.r.Close()
+	}
+	return b.src.Close()
+}
+
+// MaxBody sets the request body limit for the routes it wraps, in place of
+// Config.MaxBodyBytes, higher or lower, so an upload route can take more
+// without raising the limit everywhere:
+//
+//	router.With(httpserver.MaxBody(32<<20)).Post("/uploads", c.upload)
+//
+// It has no effect once the body has been read.
+func MaxBody(max int64) Middleware {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if b, ok := r.Context().Value(bodyLimitKey{}).(*adjustableBody); ok {
+				if b.r == nil {
+					b.limit = max
+				}
+			} else if r.Body != nil { // outside an Engine: limit it here
+				r.Body = http.MaxBytesReader(w, r.Body, max)
+			}
+			next.ServeHTTP(w, r)
+		})
+	}
 }
 
 // jsonNotFound serves the mux, but replaces its plain-text 404 and 405
