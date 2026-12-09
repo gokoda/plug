@@ -65,7 +65,7 @@ func Module(opts ...ModuleOption) gokoda.Module {
 			return err
 		}
 		b.ProvideWith(o.controllers, func(logger *slog.Logger, h *health.Registry, reg di.Optional[discovery.Registry]) *Engine {
-			base := []Option{WithLogger(logger), WithHealth(h)}
+			base := []Option{WithLogger(logger), WithHealth(h), func(e *Engine) { e.service = b.Service() }}
 			if r, ok := reg.Get(); ok {
 				base = append(base, WithRegistry(r, b.Service()))
 			}

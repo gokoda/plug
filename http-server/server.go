@@ -38,6 +38,8 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"os"
+	"strings"
 	"sync/atomic"
 	"time"
 
@@ -45,6 +47,7 @@ import (
 	"github.com/gokoda/core/discovery"
 	"github.com/gokoda/core/health"
 	"github.com/gokoda/core/log"
+	"github.com/gokoda/plug/http-server/apispec"
 )
 
 // Config holds the server settings. Load it with github.com/gokoda/core/config;
@@ -66,6 +69,16 @@ type Config struct {
 	// or a host, which takes Addr's port). By default it is the listening
 	// address, with a wildcard host replaced by this machine's address.
 	AdvertiseAddr string `env:"ADVERTISE_ADDR"`
+	// APIGenerationEnabled builds the OpenAPI document from the routes and
+	// serves it at /openapi.yml and /openapi.json. nil (a zero Config) means
+	// enabled; false turns it off with no cost to the routes.
+	APIGenerationEnabled *bool `env:"API_GENERATION_ENABLED" default:"true"`
+}
+
+// isAPIGenerationEnabled reports whether the OpenAPI document is built:
+// unless APIGenerationEnabled is set to false.
+func (c Config) isAPIGenerationEnabled() bool {
+	return c.APIGenerationEnabled == nil || *c.APIGenerationEnabled
 }
 
 func (c Config) withDefaults() Config {
@@ -117,6 +130,17 @@ func WithRegistry(r discovery.Registry, service string) Option {
 	return func(e *Engine) { e.registry, e.service = r, service }
 }
 
+// WithOpenAPI sets the document's title, version, description, servers and
+// security schemes (see apispec.Config). The title defaults to the
+// service's name in a gokoda service.
+func WithOpenAPI(cfg apispec.Config) Option { return func(e *Engine) { e.openapi = cfg } }
+
+// WithAPIGeneration turns OpenAPI generation on or off, overriding
+// Config.APIGenerationEnabled.
+func WithAPIGeneration(enabled bool) Option {
+	return func(e *Engine) { e.cfg.APIGenerationEnabled = &enabled }
+}
+
 // Engine is an HTTP server. Register routes before Start, with Router or,
 // for raw ServeMux patterns, Handle and HandleFunc.
 type Engine struct {
@@ -130,6 +154,8 @@ type Engine struct {
 	registered *discovery.Endpoint // set by Start when registered
 	mux        *http.ServeMux
 	root       *Router
+	openapi    apispec.Config
+	doc        *apispec.Document // nil when API generation is disabled
 
 	srv      *http.Server
 	listener net.Listener
@@ -150,20 +176,99 @@ func New(cfg Config, opts ...Option) *Engine {
 	e.mux.HandleFunc("GET /healthz", e.healthz)
 	e.mux.HandleFunc("GET /livez", e.healthz)
 	e.mux.HandleFunc("GET /readyz", e.readyz)
+	if e.cfg.isAPIGenerationEnabled() {
+		if e.openapi.Title == "" {
+			e.openapi.Title = e.service
+		}
+		e.doc = apispec.New(e.openapi)
+		e.mux.HandleFunc("GET /openapi.yml", e.serveOpenAPI)
+		e.mux.HandleFunc("GET /openapi.json", e.serveOpenAPI)
+	}
 	return e
 }
 
 // Handle registers h for a ServeMux pattern such as "GET /payruns/{id}".
-func (e *Engine) Handle(pattern string, h http.Handler) { e.mux.Handle(pattern, h) }
+// Patterns that name a method are documented in the OpenAPI document.
+func (e *Engine) Handle(pattern string, h http.Handler) {
+	e.mux.Handle(pattern, h)
+	e.documentPattern(pattern)
+}
 
-// document adds a route to the OpenAPI document.
-func (e *Engine) document(method, path string, opts []RouteOption) {}
+// document adds a route to the OpenAPI document, applying its options;
+// with generation disabled it does nothing.
+func (e *Engine) document(method, path string, opts []RouteOption) {
+	if e.doc == nil {
+		return
+	}
+	r := apispec.Route{Method: method, Path: path}
+	for _, o := range opts {
+		o.ApplyRoute(&r)
+	}
+	e.doc.Add(r)
+}
+
+// documentPattern documents a raw ServeMux pattern that names a method.
+func (e *Engine) documentPattern(pattern string) {
+	if method, path, ok := strings.Cut(pattern, " "); ok {
+		e.document(method, strings.TrimSpace(path), nil)
+	}
+}
+
+// OpenAPIYAML returns the OpenAPI document as YAML, or apispec.ErrDisabled.
+// It works without Start, so a test or command can export it.
+func (e *Engine) OpenAPIYAML() ([]byte, error) {
+	if e.doc == nil {
+		return nil, apispec.ErrDisabled
+	}
+	return e.doc.YAML()
+}
+
+// OpenAPIJSON returns the OpenAPI document as JSON, or apispec.ErrDisabled.
+func (e *Engine) OpenAPIJSON() ([]byte, error) {
+	if e.doc == nil {
+		return nil, apispec.ErrDisabled
+	}
+	return e.doc.JSON()
+}
+
+// WriteOpenAPIFile writes the OpenAPI document to path: JSON if it ends in
+// .json, YAML otherwise. It returns apispec.ErrDisabled when generation is
+// disabled.
+func (e *Engine) WriteOpenAPIFile(path string) error {
+	write := e.OpenAPIYAML
+	if strings.HasSuffix(path, ".json") {
+		write = e.OpenAPIJSON
+	}
+	b, err := write()
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(path, b, 0o644)
+}
+
+func (e *Engine) serveOpenAPI(w http.ResponseWriter, r *http.Request) {
+	b, ctype := []byte(nil), "application/yaml"
+	var err error
+	if strings.HasSuffix(r.URL.Path, ".json") {
+		b, err = e.OpenAPIJSON()
+		ctype = "application/json"
+	} else {
+		b, err = e.OpenAPIYAML()
+	}
+	if err != nil {
+		Error(w, r, err)
+		return
+	}
+	w.Header().Set("Content-Type", ctype+"; charset=utf-8")
+	_, _ = w.Write(b)
+}
 
 // HandleFunc registers an error-returning handler for a ServeMux pattern.
 // A returned error is written as a JSON error response unless the handler
 // already wrote one.
 func (e *Engine) HandleFunc(pattern string, h func(w http.ResponseWriter, r *http.Request) error) {
 	e.mux.Handle(pattern, HandlerFunc(h))
+	e.documentPattern(pattern)
 }
 
 // Handler returns the complete handler (middleware and routes), for tests
