@@ -41,6 +41,10 @@ When the server is a Gokoda `httpserver`, the error's code, message and details 
 
 `GET`, `HEAD`, `OPTIONS`, `PUT`, `DELETE`, and any request with an `Idempotency-Key` header are retried on network errors, `429` and `502`/`503`/`504` (`RETRIES` extra attempts, 2 by default; `-1` disables). Each attempt has its own `TIMEOUT` (10s).
 
+## Service discovery
+
+On Kubernetes, Docker Compose and Railway, `http://payroll:8080` already reaches the service by its DNS name. Where DNS doesn't reach, add a `core/discovery` registry such as `etcd.Module()` from [`plug/etcd`](../etcd) and set the base URL to `discovery://payroll` (a path may follow, as in `discovery://payroll/api`). Each attempt goes to the next of the `http` endpoints payroll's servers registered, round-robin, so a retry tries another instance. Requests use plain HTTP, and the `Host` header is the service's name. Outside a gokoda service, pass `WithResolver(resolver)`. Without a resolver, a `discovery://` base URL fails at start-up; with no endpoints registered, requests fail as unavailable.
+
 ## Testing
 
 `httpclient.HandlerTransport(h)` serves requests with any `http.Handler` in memory, such as a fake or an `httpserver.Server`'s `Handler()`.

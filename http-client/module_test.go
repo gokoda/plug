@@ -5,6 +5,8 @@ import (
 	"net/http"
 	"testing"
 
+	"github.com/gokoda/core/discovery"
+	"github.com/gokoda/core/errs"
 	"github.com/gokoda/core/gokoda"
 	httpclient "github.com/gokoda/plug/http-client"
 )
@@ -42,3 +44,23 @@ func TestModuleProvidesTheWrapper(t *testing.T) {
 		t.Errorf("Balance = %v, %v", got, err)
 	}
 }
+
+func TestModuleUsesTheServiceResolver(t *testing.T) {
+	t.Setenv("BANK_HTTP_BASE_URL", "discovery://bank")
+	_, err := gokoda.New("payroll").
+		Modules(httpclient.Module("BANK", func(c *httpclient.Client) *httpclient.Client { return c })).
+		Bind(func(b *gokoda.Binder) { b.Provide(func() discovery.Resolver { return discovery.NewMemory() }) }).
+		Build(context.Background())
+	if err != nil {
+		t.Fatalf("with a resolver: %v", err)
+	}
+	_, err = gokoda.New("payroll").
+		Modules(httpclient.Module("BANK", func(c *httpclient.Client) *httpclient.Client { return c })).
+		Bind(func(b *gokoda.Binder) { b.Use(&bankUser{}) }).
+		Build(context.Background())
+	if !errs.Is(err, errs.KindInvalid) {
+		t.Fatalf("without a resolver: %v, want invalid", err)
+	}
+}
+
+type bankUser struct{ Bank *httpclient.Client }

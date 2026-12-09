@@ -18,8 +18,12 @@
 //
 // GET, HEAD, OPTIONS, PUT and DELETE requests, and any request with an
 // Idempotency-Key header, are retried on network errors, 429 and 502/503/504.
-// The client is an app.Component only so it can close idle connections on
-// shutdown.
+// The client is an app.Component so it can close idle connections, and
+// stop watching discovery, on shutdown.
+//
+// With a discovery.Resolver (WithResolver, or in a gokoda service a registry
+// module such as plug/etcd's), a BaseURL of "discovery://ledger" sends each
+// attempt to the next of the http endpoints the ledger service registered.
 package httpclient
 
 import (
@@ -34,6 +38,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/gokoda/core/discovery"
 	"github.com/gokoda/core/errs"
 	"github.com/gokoda/core/log"
 	"github.com/gokoda/core/meta"
@@ -43,7 +48,7 @@ import (
 // Config holds the client settings. Load it with github.com/gokoda/core/config;
 // zero fields get the defaults shown in the tags.
 type Config struct {
-	BaseURL          string        `env:"BASE_URL"`              // prefixed to relative paths
+	BaseURL          string        `env:"BASE_URL"`              // prefixed to relative paths; discovery://<service> with a resolver
 	Timeout          time.Duration `env:"TIMEOUT" default:"10s"` // per attempt
 	Retries          int           `env:"RETRIES" default:"2"`   // extra attempts for retryable requests; -1 disables
 	MaxResponseBytes int64         `env:"MAX_RESPONSE_BYTES" default:"10485760"`
@@ -105,6 +110,8 @@ type Client struct {
 	transport http.RoundTripper
 	backoff   retry.Backoff
 	http      *http.Client
+	resolver  discovery.Resolver
+	lb        balancers
 }
 
 // New returns a client for cfg. It panics if cfg.BaseURL is set but is not
@@ -126,6 +133,9 @@ func New(cfg Config, opts ...Option) *Client {
 	for _, o := range opts {
 		o(c)
 	}
+	if c.base != nil && c.base.Scheme == discoveryScheme && c.resolver == nil {
+		panic(fmt.Sprintf("httpclient: BaseURL %q needs a discovery resolver (WithResolver)", cfg.BaseURL))
+	}
 	if c.transport == nil {
 		t := http.DefaultTransport.(*http.Transport).Clone()
 		t.MaxIdleConnsPerHost = c.cfg.MaxIdleConns
@@ -141,8 +151,9 @@ func (c *Client) Name() string { return c.name }
 // Start does nothing; the client is ready after New.
 func (c *Client) Start(context.Context) error { return nil }
 
-// Stop closes idle connections.
+// Stop closes idle connections and stops watching discovery.
 func (c *Client) Stop(context.Context) error {
+	c.lb.stop()
 	c.http.CloseIdleConnections()
 	return nil
 }
@@ -156,7 +167,7 @@ func (c *Client) logger(ctx context.Context) *slog.Logger {
 
 // URL resolves path against the base URL. Absolute URLs are returned as is.
 func (c *Client) URL(path string) string {
-	if c.base == nil || strings.HasPrefix(path, "http://") || strings.HasPrefix(path, "https://") {
+	if c.base == nil || strings.HasPrefix(path, "http://") || strings.HasPrefix(path, "https://") || strings.HasPrefix(path, discoveryScheme+"://") {
 		return path
 	}
 	if !strings.HasPrefix(path, "/") {
@@ -225,6 +236,12 @@ func (c *Client) Do(req *http.Request) (*http.Response, error) {
 func (c *Client) attempt(ctx context.Context, req *http.Request) (*http.Response, error) {
 	actx, cancel := context.WithTimeout(ctx, c.cfg.Timeout)
 	r := req.Clone(actx)
+	if r.URL.Scheme == discoveryScheme {
+		if err := c.route(actx, r); err != nil {
+			cancel()
+			return nil, err
+		}
+	}
 	if req.GetBody != nil {
 		body, err := req.GetBody()
 		if err != nil {
