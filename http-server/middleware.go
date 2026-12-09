@@ -43,15 +43,24 @@ func (r *recorder) Write(b []byte) (int, error) {
 func (r *recorder) Unwrap() http.ResponseWriter { return r.ResponseWriter }
 
 // requestID takes the X-Request-ID header (or makes a req_… ID), puts it in
-// the context with meta.WithRequestID and echoes it in the response.
+// the context with meta.WithRequestID and echoes it in the response. The
+// request's logger (log.FromContext) gets request_id and caller too, so
+// lines logged without the context carry them; core/log writes them once
+// on lines that have both.
 func requestID(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		id := r.Header.Get(meta.HeaderRequestID)
 		if id == "" || len(id) > 128 {
 			id = ids.New("req")
 		}
+		caller := r.Header.Get(meta.HeaderCaller)
 		ctx := meta.WithRequestID(r.Context(), id)
-		ctx = meta.WithCaller(ctx, r.Header.Get(meta.HeaderCaller))
+		ctx = meta.WithCaller(ctx, caller)
+		attrs := []any{"request_id", id}
+		if caller != "" {
+			attrs = append(attrs, "caller", caller)
+		}
+		ctx = log.WithContext(ctx, log.FromContext(ctx).With(attrs...))
 		w.Header().Set(meta.HeaderRequestID, id)
 		next.ServeHTTP(w, r.WithContext(ctx))
 	})

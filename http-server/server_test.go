@@ -191,6 +191,7 @@ func TestRequestIDAndCaller(t *testing.T) {
 	s := New(Config{}, quietLogs(&buf))
 	s.HandleFunc("GET /who", func(w http.ResponseWriter, r *http.Request) error {
 		log.Info(r.Context(), "inside")
+		log.FromContext(r.Context()).Info("without the context") // the logger carries them too
 		return JSON(w, 200, map[string]string{"id": meta.RequestID(r.Context()), "caller": meta.Caller(r.Context())})
 	})
 	ctx := log.WithContext(context.Background(), log.New(log.Config{Output: &buf}))
@@ -210,6 +211,11 @@ func TestRequestIDAndCaller(t *testing.T) {
 	}
 	if !strings.Contains(buf.String(), `"msg":"http request"`) || !strings.Contains(buf.String(), `"status":200`) {
 		t.Errorf("no access log line: %s", buf.String())
+	}
+	for _, line := range strings.Split(strings.TrimSpace(buf.String()), "\n") {
+		if strings.Count(line, `"request_id"`) != 1 || strings.Count(line, `"caller"`) != 1 {
+			t.Errorf("request_id and caller must appear once: %s", line)
+		}
 	}
 
 	long := strings.Repeat("x", 200)
