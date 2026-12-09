@@ -16,6 +16,11 @@
 // by a handler passes through unchanged.
 //
 // Reflection is off unless Config.Reflection is set.
+//
+// With WithRegistry (in a gokoda service: whenever the service provides a
+// discovery.Registry, such as plug/etcd's), the server registers its
+// address under the service's name once it is listening and deregisters
+// first thing on Stop, so clients using discovery:/// targets find it.
 package grpcserver
 
 import (
@@ -34,6 +39,7 @@ import (
 	"google.golang.org/grpc/reflection"
 
 	"github.com/gokoda/core/app"
+	"github.com/gokoda/core/discovery"
 	"github.com/gokoda/core/health"
 	"github.com/gokoda/core/log"
 )
@@ -50,6 +56,10 @@ type Config struct {
 	Reflection        bool          `env:"REFLECTION"` // expose the reflection service (for grpcurl)
 	TLSCertFile       string        `env:"TLS_CERT_FILE"`
 	TLSKeyFile        string        `env:"TLS_KEY_FILE"`
+	// AdvertiseAddr is the address registered for discovery ("host:port"
+	// or a host, which takes Addr's port). By default it is the listening
+	// address, with a wildcard host replaced by this machine's address.
+	AdvertiseAddr string `env:"ADVERTISE_ADDR"`
 }
 
 func (c Config) withDefaults() Config {
@@ -115,6 +125,12 @@ func WithServerOptions(opts ...grpc.ServerOption) Option {
 	return func(s *Server) { s.extra = append(s.extra, opts...) }
 }
 
+// WithRegistry registers the server in r as service, protocol
+// discovery.ProtocolGRPC, while it runs (see the package documentation).
+func WithRegistry(r discovery.Registry, service string) Option {
+	return func(s *Server) { s.registry, s.service = r, service }
+}
+
 // Server is a gRPC server. Register services before Start.
 type Server struct {
 	cfg    Config
@@ -125,6 +141,10 @@ type Server struct {
 	unary  []grpc.UnaryServerInterceptor
 	stream []grpc.StreamServerInterceptor
 	extra  []grpc.ServerOption
+
+	registry   discovery.Registry
+	service    string
+	registered *discovery.Endpoint // set by Start when registered
 
 	grpc     *grpc.Server
 	listener net.Listener
@@ -206,14 +226,42 @@ func (s *Server) Start(ctx context.Context) error {
 		}
 	}()
 	s.log.Info("grpc server listening", "addr", ln.Addr().String(), "reflection", s.cfg.Reflection)
+	if err := s.register(ctx, bound); err != nil {
+		s.grpc.Stop()
+		<-s.done
+		return err
+	}
 	return nil
 }
 
-// Stop stops accepting calls and waits for running ones to finish, up to
+// register announces the server in the registry, if it has one.
+func (s *Server) register(ctx context.Context, bound string) error {
+	if s.registry == nil {
+		return nil
+	}
+	addr, err := discovery.AdvertiseAddr(s.cfg.AdvertiseAddr, bound)
+	if err != nil {
+		return err
+	}
+	e := discovery.Endpoint{Service: s.service, Protocol: discovery.ProtocolGRPC, ID: discovery.InstanceID(), Addr: addr}
+	if err := s.registry.Register(ctx, e); err != nil {
+		return fmt.Errorf("register %s for discovery: %w", s.service, err)
+	}
+	s.registered = &e
+	return nil
+}
+
+// Stop deregisters the server from discovery, stops accepting calls and waits for running ones to finish, up to
 // ctx's deadline; then it cancels the rest.
 func (s *Server) Stop(ctx context.Context) error {
 	if s.done == nil {
 		return nil
+	}
+	if e := s.registered; e != nil { // first, so clients stop picking this server
+		if err := s.registry.Deregister(ctx, *e); err != nil {
+			s.log.Warn("could not deregister from discovery", "err", err)
+		}
+		s.registered = nil
 	}
 	stopped := make(chan struct{})
 	go func() {

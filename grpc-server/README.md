@@ -45,9 +45,15 @@ Outermost first, for unary and streaming calls: request metadata (`x-request-id`
 
 The standard `grpc.health.v1.Health` service answers `Check` and `Watch` from the registry passed with `WithHealth`: the empty service name is the overall status, and each check's name is a service. Reflection is off unless `REFLECTION=true`.
 
+## Service discovery
+
+When the service provides a `core/discovery` registry (add `etcd.Module()` from [`plug/etcd`](../etcd)), the server registers itself under the service's name with protocol `grpc` once it is listening, and deregisters first thing on `Stop`, before draining, so clients using `discovery:///payroll` targets move away before connections close. Outside a gokoda service, pass `WithRegistry(registry, "payroll")`. A failed registration fails `Start`.
+
+The address registered is the listening one, with a wildcard host (`:9090`) replaced by the machine's address: the pod IP on Kubernetes, the container's under Docker. Set `ADVERTISE_ADDR` (a host, or host and port) when others should use another. Without a registry nothing changes: clients reach the server by its DNS name.
+
 ## Configuration
 
-`ADDR` (`:9090`), `MAX_RECV_MSG_BYTES` / `MAX_SEND_MSG_BYTES` (4 MiB), `KEEPALIVE_TIME` / `KEEPALIVE_TIMEOUT` (20s), `MAX_CONNECTION_IDLE` (1h), `REFLECTION` (false), `TLS_CERT_FILE` and `TLS_KEY_FILE`.
+`ADDR` (`:9090`), `MAX_RECV_MSG_BYTES` / `MAX_SEND_MSG_BYTES` (4 MiB), `KEEPALIVE_TIME` / `KEEPALIVE_TIMEOUT` (20s), `MAX_CONNECTION_IDLE` (1h), `REFLECTION` (false), `TLS_CERT_FILE` and `TLS_KEY_FILE`, and `ADVERTISE_ADDR` for discovery.
 
 ## License
 

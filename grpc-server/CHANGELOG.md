@@ -2,6 +2,13 @@
 
 All notable changes to `github.com/gokoda/plug/grpc-server`. Versions follow [semantic versioning](https://semver.org); before v1, a minor version may change the API.
 
+## Unreleased
+
+### Added
+
+- Service discovery: with `WithRegistry(r, service)`, or in a gokoda service whenever it provides a `core/discovery.Registry` (such as `plug/etcd`'s), the server registers its address under the service's name with protocol `grpc` once it is listening, and deregisters at the start of `Stop`, before draining. A failed registration fails `Start`.
+- `Config.AdvertiseAddr` (`GRPC_SERVER_ADVERTISE_ADDR`): the address to register, when it isn't the listening one with a wildcard host replaced by the machine's address.
+
 ## v0.1.1 (2026-12-07)
 
 ### Changed
