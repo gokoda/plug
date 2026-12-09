@@ -47,9 +47,15 @@ Set `CORS_ORIGINS` (and `CORS_CREDENTIALS`) to answer browser preflights, or add
 
 `/healthz` answers `200` while the process serves. `/readyz` serves the registry passed with `WithHealth` (usually `a.Health()`): `503` with the failing checks while a dependency is down or the app is starting or stopping.
 
+## Service discovery
+
+When the service provides a `core/discovery` registry (add `etcd.Module()` from [`plug/etcd`](../etcd)), the server registers itself under the service's name with protocol `http` once it is listening, and deregisters first thing on `Stop`, before draining, so clients using `discovery://payroll` base URLs move away before connections close. Outside a gokoda service, pass `WithRegistry(registry, "payroll")`. A failed registration fails `Start`.
+
+The address registered is the listening one, with a wildcard host (`:8080`) replaced by the machine's address: the pod IP on Kubernetes, the container's under Docker. Set `ADVERTISE_ADDR` (a host, or host and port) when others should use another. Without a registry nothing changes: clients reach the server by its DNS name.
+
 ## Configuration
 
-`ADDR` (`:8080`), `READ_HEADER_TIMEOUT` (10s), `READ_TIMEOUT` (30s), `WRITE_TIMEOUT` (30s), `IDLE_TIMEOUT` (2m), `MAX_BODY_BYTES` (1048576), `TLS_CERT_FILE` and `TLS_KEY_FILE`, `CORS_ORIGINS`, `CORS_CREDENTIALS`.
+`ADDR` (`:8080`), `READ_HEADER_TIMEOUT` (10s), `READ_TIMEOUT` (30s), `WRITE_TIMEOUT` (30s), `IDLE_TIMEOUT` (2m), `MAX_BODY_BYTES` (1048576), `TLS_CERT_FILE` and `TLS_KEY_FILE`, `CORS_ORIGINS`, `CORS_CREDENTIALS`, and `ADVERTISE_ADDR` for discovery.
 
 ## License
 

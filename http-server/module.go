@@ -3,6 +3,8 @@ package httpserver
 import (
 	"log/slog"
 
+	"github.com/gokoda/core/di"
+	"github.com/gokoda/core/discovery"
 	"github.com/gokoda/core/gokoda"
 	"github.com/gokoda/core/health"
 )
@@ -46,7 +48,10 @@ func WithOptions(opts ...Option) ModuleOption {
 // Module adds an HTTP server to a gokoda service, configured from
 // HTTP_SERVER_ADDR (default ":8080"), HTTP_SERVER_CORS_ORIGINS and the
 // other Config fields with the HTTP_SERVER_ prefix. It serves the
-// controllers' routes, /livez, and /readyz from the service's health.
+// controllers' routes, /livez, and /readyz from the service's health. When
+// the service provides a discovery.Registry (add plug/etcd's module), the
+// server registers itself under the service's name;
+// HTTP_SERVER_ADVERTISE_ADDR overrides the address it registers.
 //
 //	httpserver.Module(httpserver.WithControllers(&webapi.Controller{}))
 func Module(opts ...ModuleOption) gokoda.Module {
@@ -59,8 +64,12 @@ func Module(opts ...ModuleOption) gokoda.Module {
 		if err := b.Config("HTTP_SERVER", &cfg); err != nil {
 			return err
 		}
-		b.ProvideWith(o.controllers, func(logger *slog.Logger, h *health.Registry) *Server {
-			srv := New(cfg, append([]Option{WithLogger(logger), WithHealth(h)}, o.opts...)...)
+		b.ProvideWith(o.controllers, func(logger *slog.Logger, h *health.Registry, reg di.Optional[discovery.Registry]) *Server {
+			base := []Option{WithLogger(logger), WithHealth(h)}
+			if r, ok := reg.Get(); ok {
+				base = append(base, WithRegistry(r, b.Service()))
+			}
+			srv := New(cfg, append(base, o.opts...)...)
 			for _, c := range o.controllers {
 				c.(Controller).Register(srv)
 			}

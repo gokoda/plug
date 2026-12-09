@@ -24,6 +24,11 @@
 // Trade-off: the standard ServeMux keeps dependencies at zero and its
 // patterns ("POST /payruns/{id}/approve") cover APIs well; for anything
 // fancier, pass any http.Handler to Handle.
+//
+// With WithRegistry (in a gokoda service: whenever the service provides a
+// discovery.Registry, such as plug/etcd's), the server registers its
+// address under the service's name once it is listening and deregisters
+// first thing on Stop, so clients using discovery:// base URLs find it.
 package httpserver
 
 import (
@@ -37,6 +42,7 @@ import (
 	"time"
 
 	"github.com/gokoda/core/app"
+	"github.com/gokoda/core/discovery"
 	"github.com/gokoda/core/health"
 	"github.com/gokoda/core/log"
 )
@@ -56,6 +62,10 @@ type Config struct {
 	// see CORS for finer control.
 	CORSOrigins     []string `env:"CORS_ORIGINS"`
 	CORSCredentials bool     `env:"CORS_CREDENTIALS"` // allow cookies from those origins
+	// AdvertiseAddr is the address registered for discovery ("host:port"
+	// or a host, which takes Addr's port). By default it is the listening
+	// address, with a wildcard host replaced by this machine's address.
+	AdvertiseAddr string `env:"ADVERTISE_ADDR"`
 }
 
 func (c Config) withDefaults() Config {
@@ -101,6 +111,12 @@ func WithMiddleware(mw ...func(http.Handler) http.Handler) Option {
 	return func(s *Server) { s.middleware = append(s.middleware, mw...) }
 }
 
+// WithRegistry registers the server in r as service, protocol
+// discovery.ProtocolHTTP, while it runs (see the package documentation).
+func WithRegistry(r discovery.Registry, service string) Option {
+	return func(s *Server) { s.registry, s.service = r, service }
+}
+
 // Server is an HTTP server. Register routes before Start.
 type Server struct {
 	cfg        Config
@@ -108,6 +124,9 @@ type Server struct {
 	log        *slog.Logger
 	health     *health.Registry
 	middleware []func(http.Handler) http.Handler
+	registry   discovery.Registry
+	service    string
+	registered *discovery.Endpoint // set by Start when registered
 	mux        *http.ServeMux
 
 	srv      *http.Server
@@ -206,14 +225,42 @@ func (s *Server) Start(ctx context.Context) error {
 		}
 	}()
 	s.log.Info("http server listening", "addr", ln.Addr().String())
+	if err := s.register(ctx, bound); err != nil {
+		_ = s.srv.Close()
+		<-s.done
+		return err
+	}
 	return nil
 }
 
-// Stop stops accepting connections and waits for in-flight requests to
+// register announces the server in the registry, if it has one.
+func (s *Server) register(ctx context.Context, bound string) error {
+	if s.registry == nil {
+		return nil
+	}
+	addr, err := discovery.AdvertiseAddr(s.cfg.AdvertiseAddr, bound)
+	if err != nil {
+		return err
+	}
+	e := discovery.Endpoint{Service: s.service, Protocol: discovery.ProtocolHTTP, ID: discovery.InstanceID(), Addr: addr}
+	if err := s.registry.Register(ctx, e); err != nil {
+		return fmt.Errorf("register %s for discovery: %w", s.service, err)
+	}
+	s.registered = &e
+	return nil
+}
+
+// Stop deregisters the server from discovery, stops accepting connections and waits for in-flight requests to
 // finish, up to ctx's deadline; then it closes the remaining connections.
 func (s *Server) Stop(ctx context.Context) error {
 	if s.srv == nil {
 		return nil
+	}
+	if e := s.registered; e != nil { // first, so clients stop picking this server
+		if err := s.registry.Deregister(ctx, *e); err != nil {
+			s.log.Warn("could not deregister from discovery", "err", err)
+		}
+		s.registered = nil
 	}
 	err := s.srv.Shutdown(ctx)
 	if err != nil {
