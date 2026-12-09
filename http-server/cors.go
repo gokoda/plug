@@ -6,6 +6,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/gokoda/core/meta"
 )
 
 // CORSConfig says which browser origins may call the API.
@@ -16,7 +18,7 @@ type CORSConfig struct {
 	// Methods allowed (default GET, POST, PUT, PATCH, DELETE).
 	Methods []string
 	// Headers the browser may send (default Content-Type, Authorization,
-	// Idempotency-Key, X-Request-ID).
+	// Idempotency-Key, X-Request-ID, X-Caller).
 	Headers []string
 	// Expose lists response headers scripts may read (X-Request-ID is always exposed).
 	Expose []string
@@ -35,7 +37,7 @@ func CORS(cfg CORSConfig) func(http.Handler) http.Handler {
 		cfg.Methods = []string{http.MethodGet, http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete}
 	}
 	if len(cfg.Headers) == 0 {
-		cfg.Headers = []string{"Content-Type", "Authorization", "Idempotency-Key", "X-Request-ID"}
+		cfg.Headers = []string{"Content-Type", "Authorization", "Idempotency-Key", meta.HeaderRequestID, meta.HeaderCaller}
 	}
 	if cfg.MaxAge <= 0 {
 		cfg.MaxAge = 10 * time.Minute
@@ -57,7 +59,10 @@ func CORS(cfg CORSConfig) func(http.Handler) http.Handler {
 				return
 			}
 			h := w.Header()
-			h.Add("Vary", "Origin")
+			if !anyOrigin {
+				// The answer depends on the origin; with "*" it doesn't.
+				h.Add("Vary", "Origin")
+			}
 			if !anyOrigin && !slices.Contains(cfg.Origins, origin) {
 				next.ServeHTTP(w, r)
 				return

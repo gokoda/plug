@@ -20,6 +20,10 @@ func TestCORSFromConfig(t *testing.T) {
 	pre.Header.Set("Access-Control-Request-Method", "POST")
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, pre)
+	if !strings.Contains(rec.Header().Get("Access-Control-Allow-Headers"), "X-Caller") ||
+		!strings.Contains(strings.Join(rec.Header().Values("Vary"), ","), "Origin") {
+		t.Errorf("preflight headers: %v", rec.Header())
+	}
 	if rec.Code != 204 || rec.Header().Get("Access-Control-Allow-Origin") != "https://app.example.com" ||
 		!strings.Contains(rec.Header().Get("Access-Control-Allow-Methods"), "POST") || rec.Header().Get("Access-Control-Allow-Credentials") != "true" {
 		t.Errorf("preflight: %d %v", rec.Code, rec.Header())
@@ -54,8 +58,8 @@ func TestCORSAnyOrigin(t *testing.T) {
 	req.Header.Set("Origin", "https://x")
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
-	if rec.Header().Get("Access-Control-Allow-Origin") != "*" {
-		t.Error("any origin")
+	if rec.Header().Get("Access-Control-Allow-Origin") != "*" || rec.Header().Get("Vary") != "" {
+		t.Errorf("any origin: %v (no Vary: Origin, the answer is the same for all)", rec.Header())
 	}
 	defer func() {
 		if recover() == nil {
