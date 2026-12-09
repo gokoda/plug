@@ -21,7 +21,7 @@ All notable changes to `github.com/gokoda/plug/http-server`. Versions follow [se
 - CORS: `X-Caller` is allowed by default, and `Vary: Origin` is only sent when the answer depends on the origin (not with `"*"`).
 - Spans of requests that match no route are named `"<METHOD> unmatched"` instead of the bare method.
 - `FileLimits` is now an alias of `apispec.FileLimits`, so the same limits document an upload route; its fields are unchanged.
-- Requires core with pointer fields in `config` (for `*bool` settings).
+- Requires core v0.7.0 (was v0.6.0) for pointer fields in `config`.
 
 ## v0.2.0 (2026-12-09)
 
